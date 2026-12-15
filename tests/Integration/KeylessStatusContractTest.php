@@ -103,6 +103,21 @@ final class KeylessStatusContractTest extends TestCase
     }
 
     #[Test]
+    public function takeOverCannotCreateAMissingDraft(): void
+    {
+        DB::table('keyless_status')->delete();
+
+        try {
+            app(Sandbox::class)->takeOver(7);
+            $this->fail('A missing draft cannot be taken over.');
+        } catch (SandboxException) {
+            $this->assertDatabaseCount('keyless_status', 0);
+            $this->assertSame('Old draft', DB::table('keyless_items_sb')->value('name'));
+            Event::assertNothingDispatched();
+        }
+    }
+
+    #[Test]
     public function rollingBackTheFirstOpenLeavesNoStatusOrDraftChanges(): void
     {
         DB::table('keyless_status')->delete();
