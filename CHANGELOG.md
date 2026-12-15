@@ -1,5 +1,16 @@
 # Changelog
 
+## 4.2.0 - 2026-12-15
+
+### Changed
+
+- Restored the requirement for exactly one row in a keyless status table.
+  Reading or opening an empty sandbox now raises `SandboxException`.
+  Applications upgrading from 4.1.x must provision the initial free row
+  before first use. Preserve existing rows and their owners.
+- Removed the locking logic for creating a missing row. Existing draft
+  transactions and row locks are unchanged.
+
 ## 4.0.1 - 2026-11-03
 
 ### Fixed
