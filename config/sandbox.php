@@ -11,7 +11,7 @@ return [
     */
     'table' => env('SANDBOX_TABLE', 'sandbox_status'),
 
-    // Set to null for an existing keyless table containing exactly one provisioned row.
+    // Set to null for a keyless table. The first open creates its only row.
     'status_primary_key' => 'id',
 
     /*

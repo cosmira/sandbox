@@ -93,8 +93,8 @@ class SandboxBelongsToMany extends BelongsToMany
      */
     private function ensureAcrossCopiesRelation(): void
     {
-        $this->modelForCopy($this->parent, false);
-        $this->modelForCopy($this->related, false);
+        $this->copyTables($this->parent);
+        $this->copyTables($this->related);
         $connection = $this->parent->getConnection();
 
         if ($this->related->getConnection() !== $connection
@@ -168,15 +168,11 @@ class SandboxBelongsToMany extends BelongsToMany
     }
 
     /**
-     * Create an independent model pinned to the requested physical table.
+     * Resolve both physical tables before synchronizing a relation.
      *
-     * @template TCopy of Model
-     *
-     * @param TCopy $model
-     *
-     * @return TCopy
+     * @return array{active: string, draft: string}
      */
-    private function modelForCopy(Model $model, bool $draft): Model
+    private function copyTables(Model $model): array
     {
         if (! method_exists($model, 'getActiveTable')
             || ! method_exists($model, 'getSandboxTable')) {
@@ -185,9 +181,7 @@ class SandboxBelongsToMany extends BelongsToMany
             );
         }
 
-        $table = $draft ? $model->getSandboxTable() : $model->getActiveTable();
-
-        return $model->newInstance()->setTable($table);
+        return ['active' => $model->getActiveTable(), 'draft' => $model->getSandboxTable()];
     }
 
     /**
@@ -199,8 +193,8 @@ class SandboxBelongsToMany extends BelongsToMany
     {
         $copies = [];
 
-        foreach ([false, true] as $draft) {
-            $model = $this->modelForCopy($this->parent, $draft);
+        foreach ($this->copyTables($this->parent) as $table) {
+            $model = $this->parent->newInstance()->setTable($table);
             $copy = $model->newQuery()->whereKey($this->parent->getKey())->lockForUpdate()->first();
             $copies[] = $copy ?? $model
                 ->setAttribute($model->getKeyName(), $this->parent->getKey())
@@ -219,10 +213,12 @@ class SandboxBelongsToMany extends BelongsToMany
      */
     private function relationForCopy(Model $parent): self
     {
-        $draft = $parent->getTable() !== $this->modelForCopy($parent, false)->getTable();
+        $draft = $parent->getTable() !== $this->copyTables($parent)['active'];
+        $tables = $this->copyTables($this->related);
         $relation = clone $this;
         $relation->parent = $parent;
-        $relation->related = $this->modelForCopy($this->related, $draft);
+        $relation->related = $this->related->newInstance()
+            ->setTable($tables[$draft ? 'draft' : 'active']);
         $relation->query = $relation->related->newQuery();
         $relation->table = Context::resolveTable($this->table, $parent->getConnection(), $draft)
             ?? throw new \InvalidArgumentException('The pivot must remain registered during sync.');

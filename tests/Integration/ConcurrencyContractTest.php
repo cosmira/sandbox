@@ -71,6 +71,7 @@ final class ConcurrencyContractTest extends TestCase
     public static function operations(): array
     {
         return [
+            'first keyless open'   => ['open', State::Locked, 'active', 'edited draft', true],
             'another opener'       => ['open', State::Locked, 'active', 'edited draft'],
             'save during edit'     => ['save', State::Saved, 'active', 'edited draft'],
             'commit during edit'   => ['commit', State::Free, 'edited draft', 'edited draft'],
@@ -80,15 +81,27 @@ final class ConcurrencyContractTest extends TestCase
 
     #[Test]
     #[DataProvider('operations')]
-    public function competingOperationsObserveTheCommittedEdit(string $operation, State $expectedState, string $active, string $draft): void
+    public function competingOperationsObserveTheCommittedEdit(string $operation, State $expectedState, string $active, string $draft, bool $keyless = false): void
     {
+        if ($keyless) {
+            Schema::drop('sandbox_status');
+            Schema::create('sandbox_status', function (Blueprint $table): void {
+                $table->integer('status');
+                $table->integer('user_id');
+                $table->integer('last_operation')->nullable();
+                $table->string('note')->nullable();
+                $table->timestamp('change_date');
+            });
+            config(['sandbox.status_primary_key' => null]);
+        }
+
         $repetitions = filter_var(getenv('SANDBOX_CONCURRENCY_REPETITIONS') ?: '1', FILTER_VALIDATE_INT);
         $this->assertIsInt($repetitions);
         $this->assertGreaterThanOrEqual(1, $repetitions);
         $this->assertLessThanOrEqual(100, $repetitions);
 
         for ($iteration = 1; $iteration <= $repetitions; $iteration++) {
-            $this->seedIteration();
+            $this->seedIteration($keyless);
             $input = new InputStream();
             $holder = $this->worker('hold');
             $holder->setInput($input);
@@ -98,7 +111,7 @@ final class ConcurrencyContractTest extends TestCase
             try {
                 $holder->start();
                 $this->awaitSignal($holder, 'READY', $context);
-                $this->assertTrue(SandboxStatus::firstOrFail()->isFree(), $context.' must not see an uncommitted lock');
+                $this->assertSame($keyless ? null : State::Free, SandboxStatus::first()?->status, $context);
                 $contender->start();
                 $this->awaitSignal($contender, 'ATTEMPT', $context);
                 $input->write("release\n");
@@ -113,6 +126,7 @@ final class ConcurrencyContractTest extends TestCase
                     ? ['result' => 'sandbox_exception', 'code' => SandboxException::CODE_SANDBOX_LOCKED]
                     : ['result' => 'ok'];
                 $this->assertSame($expected, $this->workerResult($contender), $context);
+                $this->assertDatabaseCount('sandbox_status', 1);
                 $this->assertSame($expectedState, SandboxStatus::firstOrFail()->status, $context);
                 $this->assertSame('1', (string) SandboxStatus::firstOrFail()->user_id, $context);
                 $this->assertSame($active, DB::table('concurrent_items')->value('name'), $context);
@@ -125,14 +139,18 @@ final class ConcurrencyContractTest extends TestCase
         }
     }
 
-    private function seedIteration(): void
+    private function seedIteration(bool $keyless): void
     {
-        SandboxStatus::query()->update([
-            'status'         => State::Free,
-            'user_id'        => null,
-            'last_operation' => null,
-            'change_id'      => 0,
-        ]);
+        if ($keyless) {
+            SandboxStatus::query()->delete();
+        } else {
+            SandboxStatus::query()->update([
+                'status'         => State::Free,
+                'user_id'        => null,
+                'last_operation' => null,
+                'change_id'      => 0,
+            ]);
+        }
         foreach (['concurrent_items', 'concurrent_items_sb'] as $table) {
             DB::table($table)->delete();
             DB::table($table)->insert(['id' => 1, 'name' => 'active']);
@@ -142,7 +160,10 @@ final class ConcurrencyContractTest extends TestCase
     private function worker(string $operation): Process
     {
         return new Process(
-            [PHP_BINARY, dirname(__DIR__).'/Fixtures/concurrency_worker.php', $operation],
+            [
+                PHP_BINARY, dirname(__DIR__).'/Fixtures/concurrency_worker.php',
+                $operation, config('sandbox.status_primary_key') ?? 'keyless',
+            ],
             dirname(__DIR__, 2),
             ['SANDBOX_WORKER_CONNECTION' => json_encode(DB::connection()->getConfig(), JSON_THROW_ON_ERROR)],
             timeout: 20,

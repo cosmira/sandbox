@@ -4,6 +4,7 @@ declare(strict_types=1);
 
 use Cosmira\Sandbox\Backends\EloquentSandboxBackend;
 use Cosmira\Sandbox\Contracts\SandboxBackend;
+use Cosmira\Sandbox\Events\SandboxResetting;
 use Cosmira\Sandbox\Exceptions\SandboxException;
 use Cosmira\Sandbox\HasSandbox;
 use Cosmira\Sandbox\Sandbox;
@@ -56,6 +57,10 @@ try {
     $container = new Container();
     Container::setInstance($container);
     $container->instance('config', new Repository(['sandbox' => ['table' => 'sandbox_status']]));
+    $keyless = ($argv[2] ?? '') === 'keyless';
+    if ($keyless) {
+        $container['config']->set('sandbox.status_primary_key', null);
+    }
     $container->instance('log', new NullLogger());
     $container->instance('events', new Dispatcher($container));
     $container->instance('db.transactions', new DatabaseTransactionsManager());
@@ -73,15 +78,26 @@ try {
     $operation = $argv[1] ?? '';
 
     if ($operation === 'hold') {
-        $sandbox->edit(1, function (): void {
-            ConcurrentItem::query()->where('id', 1)->update(['name' => 'edited draft']);
+        $wait = static function (): void {
             signal('READY');
             // The supervising Process enforces the barrier timeout on every platform.
             if (trim((string) fgets(STDIN)) !== 'release') {
                 throw new RuntimeException('The release barrier was closed without a release signal.');
             }
+        };
+        if ($keyless) {
+            $container['events']->listen(SandboxResetting::class, $wait);
+        }
+        $sandbox->edit(1, function () use ($keyless, $wait): void {
+            ConcurrentItem::query()->where('id', 1)->update(['name' => 'edited draft']);
+            if (! $keyless) {
+                $wait();
+            }
         });
     } elseif (in_array($operation, ['open', 'save', 'commit', 'rollback'], true)) {
+        if ($keyless && $sandbox->status() !== null) {
+            throw new RuntimeException('Contender did not start with an empty status table.');
+        }
         signal('ATTEMPT');
         $sandbox->{$operation}($operation === 'open' ? 2 : 1);
     } else {
