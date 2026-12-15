@@ -54,23 +54,6 @@ final class KeylessStatusContractTest extends TestCase
     }
 
     #[Test]
-    public function statusReportsFreeUntilTheFirstOpen(): void
-    {
-        DB::table('keyless_status')->delete();
-
-        $this->artisan('sandbox:status', ['--details' => true])
-            ->assertSuccessful()
-            ->expectsOutput('Sandbox is FREE (not in use)');
-        $this->assertDatabaseEmpty('keyless_status');
-
-        app(Sandbox::class)->open(1);
-
-        $this->artisan('sandbox:status')
-            ->assertSuccessful()
-            ->expectsOutput('Sandbox is LOCKED by user: 1');
-    }
-
-    #[Test]
     public function firstEditCopiesActiveAndRepeatedOwnerContinuesWithoutReset(): void
     {
         $sandbox = app(Sandbox::class);
@@ -101,25 +84,6 @@ final class KeylessStatusContractTest extends TestCase
     }
 
     #[Test]
-    public function emptyStatusReadsActiveDataUntilTheFirstEdit(): void
-    {
-        DB::table('keyless_status')->delete();
-        $sandbox = app(Sandbox::class);
-
-        $this->assertNull($sandbox->status());
-        $this->assertFalse($sandbox->read(7, fn (bool $draft): bool => $draft));
-        $this->assertDatabaseCount('keyless_status', 0);
-
-        $sandbox->edit(7, function () use ($sandbox): void {
-            $this->assertTrue($sandbox->status()->isLockedBy(7));
-            $this->assertSame('Active', DB::table('keyless_items_sb')->value('name'));
-        });
-
-        $this->assertDatabaseCount('keyless_status', 1);
-        Event::assertDispatchedTimes(SandboxOpened::class, 1);
-    }
-
-    #[Test]
     public function takeOverCannotCreateAMissingDraft(): void
     {
         DB::table('keyless_status')->delete();
@@ -134,41 +98,34 @@ final class KeylessStatusContractTest extends TestCase
         }
     }
 
-    #[Test]
-    public function rollingBackTheFirstOpenLeavesNoStatusOrDraftChanges(): void
+    public static function invalidCardinalities(): iterable
     {
-        DB::table('keyless_status')->delete();
-
-        DB::beginTransaction();
-        app(Sandbox::class)->open(7);
-        DB::rollBack();
-
-        $this->assertDatabaseCount('keyless_status', 0);
-        $this->assertSame('Old draft', DB::table('keyless_items_sb')->value('name'));
-        Event::assertNothingDispatched();
+        yield 'missing' => [0];
+        yield 'duplicate' => [2];
     }
 
     #[Test]
-    public function firstOpenRejectsAStalePostgresSnapshot(): void
+    public function readingAnEmptyKeylessTableFailsWithoutCreatingAStatus(): void
     {
-        if (DB::connection()->getDriverName() !== 'pgsql') {
-            $this->markTestSkipped('PostgreSQL transaction isolation');
-        }
-
         DB::table('keyless_status')->delete();
+
         $this->expectException(SandboxException::class);
-        $this->expectExceptionMessage('READ COMMITTED');
 
-        DB::transaction(function (): void {
-            DB::statement('set transaction isolation level repeatable read');
-            app(Sandbox::class)->open(7);
-        });
+        try {
+            app(Sandbox::class)->status();
+        } finally {
+            $this->assertDatabaseEmpty('keyless_status');
+        }
     }
 
     #[Test]
-    public function duplicateStatusFailsBeforeCopyingOrEditing(): void
+    #[DataProvider('invalidCardinalities')]
+    public function invalidSingletonFailsBeforeCopyingOrEditing(int $rows): void
     {
-        DB::table('keyless_status')->insert(['status' => 0, 'user_id' => 1]);
+        DB::table('keyless_status')->delete();
+        for ($index = 0; $index < $rows; $index++) {
+            DB::table('keyless_status')->insert(['status' => 0, 'user_id' => 1]);
+        }
 
         try {
             app(Sandbox::class)->edit(7, fn () => $this->fail('Invalid singleton allowed editing.'));
@@ -232,9 +189,7 @@ final class KeylessStatusContractTest extends TestCase
 
     public static function corruptReads(): iterable
     {
-        yield 'duplicate status' => ['status', 2];
-
-        foreach (['fresh', 'refresh'] as $operation) {
+        foreach (['status', 'fresh', 'refresh'] as $operation) {
             foreach ([0, 2] as $rows) {
                 yield $operation.' with '.$rows.' rows' => [$operation, $rows];
             }

@@ -71,7 +71,9 @@ class EloquentSandboxBackend implements SandboxBackend
         $this->models->ensureAllConnections($this->connection());
         Log::debug('Opening sandbox', ['user_id' => $userId]);
 
-        $open = function (SandboxStatus $status) use ($userId, $note): void {
+        $this->connection()->transaction(function () use ($userId, $note): void {
+            $status = $this->lockedStatus();
+
             if ($status->isLocked() && ! $status->isForUser($userId)) {
                 throw new SandboxException(
                     'Sandbox is locked by other user '.$status->user_id,
@@ -80,11 +82,7 @@ class EloquentSandboxBackend implements SandboxBackend
             }
 
             $this->lockDraft($status, $userId, $note);
-        };
-
-        $this->connection()->transaction(
-            fn () => (new SandboxStatusLocker())->forOpening($this->statusModel, $open),
-        );
+        });
     }
 
     /**
@@ -383,7 +381,7 @@ class EloquentSandboxBackend implements SandboxBackend
     public function status(): ?SandboxStatus
     {
         return $this->statusModel->getKeyName() === null
-            ? $this->statusModel->singletonOrNull()
+            ? $this->statusModel->singleton()
             : $this->statusModel->newQuery()->first();
     }
 }

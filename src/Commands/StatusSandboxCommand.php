@@ -37,19 +37,19 @@ class StatusSandboxCommand extends Command
     {
         $status = $sandbox->status();
 
-        if ($status === null && config('sandbox.status_primary_key', 'id') !== null) {
+        if ($status === null) {
             $this->warn('Sandbox status not found in database');
 
             return self::FAILURE;
         }
 
-        $this->info(match ($status?->status) {
-            null, SandboxStatus::Free => 'Sandbox is FREE (not in use)',
+        $this->info(match ($status->status) {
+            SandboxStatus::Free       => 'Sandbox is FREE (not in use)',
             SandboxStatus::Locked     => "Sandbox is LOCKED by user: {$status->user_id}",
             SandboxStatus::Saved      => "Sandbox is SAVED (user: {$status->user_id})",
         });
 
-        if ($status !== null && $this->option('details')) {
+        if ($this->option('details')) {
             $this->line('Detailed Information:');
             $this->table(['Key', 'Value'], [
                 ['Status Code', $status->status->name],

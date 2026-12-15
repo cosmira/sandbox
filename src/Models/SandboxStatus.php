@@ -87,7 +87,7 @@ class SandboxStatus extends Model
     }
 
     /**
-     * Return the configured status key, or null for a keyless singleton.
+     * Return the configured status key, or null for a host-provisioned singleton.
      */
     public function getKeyName(): ?string
     {
@@ -95,25 +95,14 @@ class SandboxStatus extends Model
     }
 
     /**
-     * Require an existing row when updating or reloading a persisted status.
+     * Keyless tables are provisioned by the host, never inferred or repaired during editing.
      *
      * @param Builder<covariant static>|null $query
      */
     public function singleton(?Builder $query = null): static
     {
-        return $this->singletonOrNull($query)
-            ?? throw new SandboxException('Sandbox status requires exactly one provisioned row.');
-    }
-
-    /**
-     * An empty table has no draft. Multiple rows are always ambiguous.
-     *
-     * @param Builder<covariant static>|null $query
-     */
-    public function singletonOrNull(?Builder $query = null): ?static
-    {
         $rows = ($query ?? $this->newQuery())->get();
-        if ($rows->count() > 1) {
+        if ($rows->count() !== 1) {
             throw new SandboxException('Sandbox status requires exactly one provisioned row.');
         }
 

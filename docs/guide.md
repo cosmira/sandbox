@@ -47,16 +47,14 @@ php artisan migrate
 ```
 
 Do not publish these migrations over an existing shared legacy status schema.
-For a table without a primary key, set `sandbox.status_primary_key` to `null`.
-An empty table makes `status()` return `null` and `read()` use active data.
-The first `open()` or `edit()` creates the single row with its owner in the
-draft transaction. A rollback leaves the table empty. Any additional required
-columns must have database defaults. Use the default READ COMMITTED isolation
-for the first open on PostgreSQL and Oracle so a waiting transaction sees
-the first owner's committed row.
-
-Multiple rows still fail. Updating or refreshing an existing model requires
-exactly one row. The default keyed schema (`id`) still requires its initial row.
+For an existing status table without a primary key, set
+`sandbox.status_primary_key` to `null`. The default Eloquent backend then updates
+the single provisioned row under a transaction lock, retaining model casts and
+events. Missing or multiple rows fail before draft initialization; the package
+does not repair or seed an existing shared table. Provision that row during the
+host application's installation. Keyless model updates require a transaction;
+`status()`, `fresh()` and `refresh()` also reject an invalid singleton.
+The default remains the package's keyed status schema (`id`).
 
 On Oracle, unqualified tables use the session's `CURRENT_SCHEMA` for column
 metadata. A qualified name such as `inventory.categories` uses its explicit
