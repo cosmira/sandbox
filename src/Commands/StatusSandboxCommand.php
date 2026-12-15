@@ -5,6 +5,7 @@ declare(strict_types=1);
 namespace Cosmira\Sandbox\Commands;
 
 use Cosmira\Sandbox\Enums\SandboxOperation;
+use Cosmira\Sandbox\Enums\SandboxStatus;
 use Cosmira\Sandbox\Sandbox;
 use Illuminate\Console\Command;
 
@@ -36,23 +37,19 @@ class StatusSandboxCommand extends Command
     {
         $status = $sandbox->status();
 
-        if (! $status) {
+        if ($status === null && config('sandbox.status_primary_key', 'id') !== null) {
             $this->warn('Sandbox status not found in database');
 
             return self::FAILURE;
         }
 
-        if ($status->isFree()) {
-            $this->info('Sandbox is FREE (not in use)');
-        }
-        if ($status->isLocked()) {
-            $this->info("Sandbox is LOCKED by user: {$status->user_id}");
-        }
-        if ($status->isSaved()) {
-            $this->info("Sandbox is SAVED (user: {$status->user_id})");
-        }
+        $this->info(match ($status?->status) {
+            null, SandboxStatus::Free => 'Sandbox is FREE (not in use)',
+            SandboxStatus::Locked     => "Sandbox is LOCKED by user: {$status->user_id}",
+            SandboxStatus::Saved      => "Sandbox is SAVED (user: {$status->user_id})",
+        });
 
-        if ($this->option('details')) {
+        if ($status !== null && $this->option('details')) {
             $this->line('Detailed Information:');
             $this->table(['Key', 'Value'], [
                 ['Status Code', $status->status->name],

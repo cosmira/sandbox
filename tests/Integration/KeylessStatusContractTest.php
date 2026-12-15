@@ -54,6 +54,23 @@ final class KeylessStatusContractTest extends TestCase
     }
 
     #[Test]
+    public function statusReportsFreeUntilTheFirstOpen(): void
+    {
+        DB::table('keyless_status')->delete();
+
+        $this->artisan('sandbox:status', ['--details' => true])
+            ->assertSuccessful()
+            ->expectsOutput('Sandbox is FREE (not in use)');
+        $this->assertDatabaseEmpty('keyless_status');
+
+        app(Sandbox::class)->open(1);
+
+        $this->artisan('sandbox:status')
+            ->assertSuccessful()
+            ->expectsOutput('Sandbox is LOCKED by user: 1');
+    }
+
+    #[Test]
     public function firstEditCopiesActiveAndRepeatedOwnerContinuesWithoutReset(): void
     {
         $sandbox = app(Sandbox::class);
