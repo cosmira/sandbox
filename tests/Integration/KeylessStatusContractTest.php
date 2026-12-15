@@ -83,20 +83,60 @@ final class KeylessStatusContractTest extends TestCase
         $sandbox->edit(8, fn () => $this->fail('Other owner edited the draft.'));
     }
 
-    public static function invalidCardinalities(): iterable
+    #[Test]
+    public function emptyStatusReadsActiveDataUntilTheFirstEdit(): void
     {
-        yield 'missing' => [0];
-        yield 'duplicate' => [2];
+        DB::table('keyless_status')->delete();
+        $sandbox = app(Sandbox::class);
+
+        $this->assertNull($sandbox->status());
+        $this->assertFalse($sandbox->read(7, fn (bool $draft): bool => $draft));
+        $this->assertDatabaseCount('keyless_status', 0);
+
+        $sandbox->edit(7, function () use ($sandbox): void {
+            $this->assertTrue($sandbox->status()->isLockedBy(7));
+            $this->assertSame('Active', DB::table('keyless_items_sb')->value('name'));
+        });
+
+        $this->assertDatabaseCount('keyless_status', 1);
+        Event::assertDispatchedTimes(SandboxOpened::class, 1);
     }
 
     #[Test]
-    #[DataProvider('invalidCardinalities')]
-    public function invalidSingletonFailsBeforeCopyingOrEditing(int $rows): void
+    public function rollingBackTheFirstOpenLeavesNoStatusOrDraftChanges(): void
     {
         DB::table('keyless_status')->delete();
-        for ($index = 0; $index < $rows; $index++) {
-            DB::table('keyless_status')->insert(['status' => 0, 'user_id' => 1]);
+
+        DB::beginTransaction();
+        app(Sandbox::class)->open(7);
+        DB::rollBack();
+
+        $this->assertDatabaseCount('keyless_status', 0);
+        $this->assertSame('Old draft', DB::table('keyless_items_sb')->value('name'));
+        Event::assertNothingDispatched();
+    }
+
+    #[Test]
+    public function firstOpenRejectsAStalePostgresSnapshot(): void
+    {
+        if (DB::connection()->getDriverName() !== 'pgsql') {
+            $this->markTestSkipped('PostgreSQL transaction isolation');
         }
+
+        DB::table('keyless_status')->delete();
+        $this->expectException(SandboxException::class);
+        $this->expectExceptionMessage('READ COMMITTED');
+
+        DB::transaction(function (): void {
+            DB::statement('set transaction isolation level repeatable read');
+            app(Sandbox::class)->open(7);
+        });
+    }
+
+    #[Test]
+    public function duplicateStatusFailsBeforeCopyingOrEditing(): void
+    {
+        DB::table('keyless_status')->insert(['status' => 0, 'user_id' => 1]);
 
         try {
             app(Sandbox::class)->edit(7, fn () => $this->fail('Invalid singleton allowed editing.'));
@@ -160,7 +200,9 @@ final class KeylessStatusContractTest extends TestCase
 
     public static function corruptReads(): iterable
     {
-        foreach (['status', 'fresh', 'refresh'] as $operation) {
+        yield 'duplicate status' => ['status', 2];
+
+        foreach (['fresh', 'refresh'] as $operation) {
             foreach ([0, 2] as $rows) {
                 yield $operation.' with '.$rows.' rows' => [$operation, $rows];
             }
