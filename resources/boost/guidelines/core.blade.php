@@ -12,7 +12,15 @@ registrations and middleware aliases. Load the same skill if you find
   globally or to the whole `web` or `api` group. Keep public routes on active data.
   Check the installed provider and any wrapper for priority after authentication
   and before `SubstituteBindings`. Reuse the application's access checks.
-- Use Laravel APIs throughout. Do not write SQL fragments or call raw methods,
+- Trace every route to a shared action. The public route already reads published
+  data. Let the editor middleware select its copy. Use `Model::query()` and
+  `(new Model)->getTable()` for each join and subquery. Never force `active()`
+  or `getActiveTable()` in a shared list. Apply fixed filters on every request.
+- For CLI publication of a saved draft, pass the authorized publisher's ID to
+  both `sandbox:open` and `sandbox:commit`. The previous editor may be someone else.
+- Follow nearby Laravel code. Prefer direct Eloquent expressions and existing
+  relationships. Avoid redundant wrappers and comments that repeat the code.
+- Use Laravel APIs throughout, including diagnostics. Do not write SQL fragments or call raw methods,
   including in aggregates, subqueries and validation. Reuse application rules.
 - In an existing editor, let middleware select the copy. Never open or publish
   a draft during an ordinary update. For a job, load and change the record

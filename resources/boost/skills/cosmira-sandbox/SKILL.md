@@ -7,7 +7,18 @@ description: "Use for ordinary CRUD, filters, joins and relationships on HasSand
 
 ## Change an existing endpoint
 
-Trace the route through middleware aliases to the controller and model.
+Trace every route that calls the action or service. Resolve middleware aliases.
+A public route without editor middleware already reads published data, even
+for the draft owner. The editor route selects its own copy. Share one query
+between them. Do not branch on the URL or role, or force `active()` or
+`getActiveTable()` in that query. Reserve explicit active reads for requests
+that need published data **inside** the editor.
+
+Test both URLs as the same editor with different rows in each copy.
+Check a fixed filter without query parameters. Only use `when()` for an
+optional condition. Keep controllers short and follow nearby Laravel code.
+Use Eloquent and schema inspection APIs even for diagnostics.
+
 Match the business noun in the request to the model and its migration.
 Verify the primary key and the field to change. Reuse that mapping in every
 read, edit, reset, test and explanation. A neighboring route can use a
@@ -39,7 +50,9 @@ Package installation alone does not make every model a draft model.
 
 ## Join and validate in the request context
 
-Resolve table names from models inside the request, including in subqueries.
+Resolve each versioned table inside the method that builds the query.
+For example, start with `Category::query()` and join
+`(new Product)->getTable()`. Repeat this for every nested subquery.
 Use stable aliases. Leave ordinary tables in their own context.
 
 - Prefer `withCount()` for counts on defined relationships.
@@ -286,6 +299,20 @@ A single-record `reset()` does not dispatch `SandboxResetting`.
 Use `SandboxCommitted` and `SandboxRolledBack` for external effects.
 An outer rollback cancels after-commit callbacks. A listener failure after
 commit cannot undo the operation.
+
+## Publish a saved draft from the CLI
+
+Identify who will publish. Check that person's permission before running
+Artisan. Set `PUBLISHER_ID` to that person's ID, even if another editor saved
+the draft. Run the second command only if the first succeeds.
+
+```bash
+php artisan sandbox:open "$PUBLISHER_ID" && php artisan sandbox:commit "$PUBLISHER_ID"
+```
+
+Check the owner after opening and the published rows after committing.
+A successful exit alone cannot confirm the actor. Never use `--force` to
+resume a saved draft.
 
 ## Edit from a job
 
