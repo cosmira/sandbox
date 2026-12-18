@@ -32,6 +32,13 @@ schema, follow the [installation guide](docs/guide.md#installation).
 Create matching shadow tables in your application's migrations. For example,
 `categories` uses `categories_sb` by default. Sandbox does not create those tables.
 
+## Laravel Boost
+
+If your application uses [Laravel Boost](https://laravel.com/php/docs/boost),
+run `php artisan boost:install` after installing Sandbox. Select AI guidelines
+and skills to include the [Sandbox workflow](resources/boost/skills/cosmira-sandbox/SKILL.md)
+in your coding assistant.
+
 ## Quick start
 
 Add `HasSandbox` to each configuration model:

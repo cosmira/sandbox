@@ -1,0 +1,355 @@
+---
+name: cosmira-sandbox
+description: "Use for ordinary CRUD, filters, joins and relationships on HasSandbox models or routes wrapping SandboxMiddleware, and for cosmira/sandbox setup, jobs, locks, direct corrections to both copies, transaction events and publication."
+---
+
+# Cosmira Sandbox
+
+## Change an existing endpoint
+
+Trace the route through middleware aliases to the controller and model.
+Check the model's traits, provider registrations and a nearby action.
+Keep application wrappers that coordinate authorization, transactions or listeners.
+
+Confirm the copy is selected before route model binding. A model loaded too
+early keeps its original table, including for relationship writes.
+If the route already selects the copy before binding, write ordinary Laravel code.
+For example, rename the bound category using validated input:
+
+```php
+$category->name = $data['name'];
+$category->save();
+```
+
+For a list, start with `Category::query()`. Use `whereHas()` for relation
+filters. For a required join, resolve table names from the models in the
+current context. Laravel does not rewrite literal table names in SQL.
+Check that a pivot is registered before changing its memberships.
+
+Keep lifecycle calls out of routine edits. Do not add a second middleware
+to a route that already selects the copy. If the route lacks a context,
+check how sibling routes select one before changing the route group.
+Package installation alone does not make every model a draft model.
+
+## Join and validate in the request context
+
+Resolve table names from models inside the request, including in subqueries.
+Use stable aliases. Leave ordinary tables in their own context.
+
+- Prefer `withCount()` for counts on defined relationships.
+- If a left join is required, put child filters in the join condition.
+  Count non-null child keys. A parent without children must have a count of zero.
+- For a grouped count without a suitable database builder method, stream the
+  joined keys with `cursor()`. Accumulate counts by parent key in one pass.
+  This transfers every matching key. Prefer a database aggregate for large sets.
+- In `whereExists()`, select a real column and correlate every key with
+  `whereColumn()`. No constant expression is needed.
+
+```php
+$rows = Category::query()
+    ->from((new Category)->getTable().' as c')
+    ->leftJoin((new Product)->getTable().' as p', 'p.category_id', '=', 'c.id')
+    ->select('c.id', 'p.id as product_id')
+    ->cursor();
+
+$counts = [];
+foreach ($rows as $row) {
+    $counts[$row->id] ??= 0;
+    if ($row->product_id !== null) {
+        $counts[$row->id]++;
+    }
+}
+```
+
+Build validation rules after middleware selects the copy. Pass model classes
+to Laravel so it resolves the table and connection. On update, ignore the bound
+model to respect its primary key.
+
+```php
+use Illuminate\Validation\Rule;
+
+$code = Rule::unique(Category::class, 'code')->where('source', 'local');
+if ($category !== null) {
+    $code->ignore($category);
+}
+
+return [
+    'code' => ['required', 'string', $code],
+    'parents' => ['required', 'array'],
+    'parents.*' => ['integer', 'distinct', Rule::exists(Category::class, 'id')->where('source', 'local')],
+];
+```
+
+For case-insensitive uniqueness, reuse the application's name rule or an
+indexed normalized column. Verify the column's collation before relying on
+equality. A pattern match can treat literal `%` and `_` as wildcards.
+If neither a rule nor a case-insensitive schema is available, a small directory
+can use a scoped `select('name')->cursor()` and compare both strings with
+`Str::lower()` and strict equality. Exclude the current model with `whereKeyNot()`.
+Explain the scan cost. For large directories, recommend an indexed normalized key.
+For a custom name check that queries the database, use
+`['bail', 'required', 'string', $checkName]`. Without `bail`, an array can
+reach the query even after the string rule fails.
+
+## Add a category editor
+
+For a new installation, run the following commands. Skip the package migrations
+if the application already has a shared status schema.
+
+```bash
+php artisan vendor:publish --tag=sandbox-migrations
+php artisan migrate
+```
+
+The application creates each active table and its matching draft table.
+Registration only controls copying. Use the actual Eloquent table name
+(`Person` uses `people`). For existing tables, create only the missing copies.
+
+For a new many-to-many relation, keep the same key pair in the migration and
+in `SandboxTable`. Capture the suffix in the pivot closure. Each foreign key
+must point to the parent in its own copy.
+
+```php
+use Illuminate\Database\Schema\Blueprint;
+use Illuminate\Support\Facades\Schema;
+
+foreach (['', '_sb'] as $suffix) {
+    foreach (['categories', 'tags'] as $table) {
+        Schema::create($table.$suffix, function (Blueprint $table): void {
+            $table->id();
+            $table->string('name');
+            $table->timestamps();
+        });
+    }
+
+    Schema::create('category_tag'.$suffix, function (Blueprint $table) use ($suffix): void {
+        $table->foreignId('category_id')->constrained('categories'.$suffix);
+        $table->foreignId('tag_id')->constrained('tags'.$suffix);
+        $table->primary(['category_id', 'tag_id']);
+    });
+}
+```
+
+Run the application migration. Drop the pivot before its parents on rollback.
+
+Show both model definitions in full, each in its own file. The default sync
+checks `change_date` on timestamped models. For standard Laravel timestamps
+without `change_date`, keep timestamps enabled and override the tracking
+column on **each** model. Preserve tracking if the schema uses `change_date`.
+
+```php
+namespace App\Models;
+
+use Cosmira\Sandbox\HasSandbox;
+use Illuminate\Database\Eloquent\Model;
+use Illuminate\Database\Eloquent\Relations\BelongsToMany;
+
+class Category extends Model
+{
+    use HasSandbox;
+
+    protected static function getSandboxTrackChangeColumn(): ?string
+    {
+        return null;
+    }
+
+    public function tags(): BelongsToMany
+    {
+        return $this->belongsToMany(Tag::class);
+    }
+}
+```
+
+```php
+namespace App\Models;
+
+use Cosmira\Sandbox\HasSandbox;
+use Illuminate\Database\Eloquent\Model;
+
+class Tag extends Model
+{
+    use HasSandbox;
+
+    protected static function getSandboxTrackChangeColumn(): ?string
+    {
+        return null;
+    }
+}
+```
+
+Register parents before dependent tables on the same connection in
+`AppServiceProvider::boot()`.
+
+```php
+use App\Models\Category;
+use App\Models\Tag;
+use Cosmira\Sandbox\Facades\Sandbox;
+use Cosmira\Sandbox\SandboxTable;
+
+public function boot(): void
+{
+    Sandbox::models(Category::class, Tag::class);
+    Sandbox::tables(new SandboxTable('category_tag', ['category_id', 'tag_id']));
+}
+```
+
+### Select the copy before route model binding
+
+The package registers `sandbox` and runs it before `SubstituteBindings`.
+Use the alias directly without changing `bootstrap/app.php`.
+If an application middleware delegates to `SandboxMiddleware`, Laravel sorts
+the wrapper. Keep its priority after authentication and before `SubstituteBindings`.
+
+Protect both reads and writes in the editor. Authorize each action with
+the application's policies or gates. The lock controls ownership only.
+
+```php
+use App\Http\Controllers\CategoryController;
+use Illuminate\Support\Facades\Route;
+
+Route::middleware(['auth', 'sandbox'])->group(function (): void {
+    Route::resource('categories', CategoryController::class);
+});
+```
+
+Use ordinary Eloquent queries in the controller. A raw `DB::table('categories')`
+query always targets active data. The middleware opens the draft on the first
+unsafe request. Do not call `open()` or `commit()` on each update.
+
+With the default Eloquent backend, an exception or an HTTP response with status
+400 or higher rolls back the request's writes and lock changes. A previously
+locked draft keeps its owner and earlier edits. A free sandbox stays free.
+
+To compare active and draft data as the owner, use `Category::active()->get()`
+for the active rows. The next `Category::all()` still reads the draft.
+
+## Finish one editing session
+
+One lock covers all registered tables. Publication affects the whole draft.
+Pausing does not schedule publication. Choose one action per authorized request.
+Import `Cosmira\Sandbox\Facades\Sandbox` in each file that uses the facade.
+
+| User intent | Call | Result |
+| --- | --- | --- |
+| Publish | `Sandbox::me()->commit()` | Copy draft to active and unlock |
+| Discard | `Sandbox::me()->rollback()` | Restore draft from active and unlock |
+| Continue later | `Sandbox::me()->save()` | Keep the draft and unlock without publishing |
+
+While locked, only the owner reads the draft. Other users read active data.
+The middleware returns HTTP 403 for another user's write even if a policy allows it.
+While saved, all authenticated readers see the draft. Only users with the
+application's edit permission may resume it. The next authorized edit
+resumes it without copying active data again. Everyone reads active data when
+the sandbox is free. Guests always read active data.
+
+Only the lock owner can commit, discard, pause or reset. To restore one row
+and keep all other edits, call `Sandbox::me()->reset(Product::active()->findOrFail($id))`.
+This example requires an existing active row. A missing row stops at `findOrFail()`.
+Passing `Product::class` resets every product. Reset copies active data into the
+draft. It cannot publish a single record.
+
+## React to lifecycle events
+
+Register listeners in a provider. The default backend emits these events
+in `Cosmira\Sandbox\Events`:
+
+| Action | Event | Timing |
+| --- | --- | --- |
+| Prepare a fresh draft after copying | `SandboxInitialized` | Inside the opening transaction |
+| React to publication | `SandboxCommitted` | After the outermost commit |
+| React to discarding the entire draft | `SandboxRolledBack` | After the outermost commit |
+
+Use `$event->connection` for transactional preparation. Resuming a saved draft
+skips initialization. An outer rollback cancels both completion events.
+A listener failure after commit cannot undo the operation.
+`SandboxResetting` also fires during opening. Resetting one record triggers
+neither completion event.
+
+## Edit from a job
+
+Pass the authorized user's ID and the record ID to the job. Fetch the record
+inside the callback so that Eloquent selects the draft table. In PHP closures,
+capture every local input with `use (...)`, even in short examples.
+
+```php
+use App\Models\Category;
+use Cosmira\Sandbox\Facades\Sandbox;
+
+Sandbox::edit($userId, function () use ($categoryId, $name): void {
+    $category = Category::query()->findOrFail($categoryId);
+    $category->name = $name;
+    $category->save();
+});
+```
+
+The model's `save()` writes one row. The draft stays locked.
+If the user owns the lock, publish with `Sandbox::for($userId)->commit()`.
+To publish a saved draft outside middleware, reopen it first.
+
+```php
+Sandbox::for($userId)->open()->commit();
+```
+
+For a scoped read, use `Sandbox::read($userId, fn (bool $draft) => Category::all())`.
+Pass `null` as the user ID for a guest.
+
+## Choose the entry point for direct writes
+
+When a correction must leave the lock unchanged, check the entire call path.
+An unsafe request through `SandboxMiddleware` opens the draft **before**
+the controller runs. Use a separately authorized action outside that middleware
+and outside `Sandbox::edit()`. Keep authentication and permission checks.
+If visibility determines the selected copy, load the parent inside
+`Sandbox::read($userId, $callback)`. Coordinate direct writes with publication.
+
+## Update a many-to-many relation
+
+For ordinary draft edits, load the category inside the edit and call
+`$category->tags()->sync($ids)`. An unregistered pivot still targets active data.
+
+Only for a separately authorized change to both copies, use
+`$category->tags()->syncAcrossCopies($ids)`. This leaves the lock unchanged.
+The selected copy determines which IDs to remove. Apply those removals and the
+requested assignments to both copies. Never copy extra IDs back to the selected side.
+For example, syncing `[5]` from selected `[4, 5]` and other `[4, 6]` gives
+selected `[5]` and other `[5, 6]` when all related records exist.
+Check the related table in each copy. An ID missing from the pivot can still
+refer to an existing related row. If the parent or related row is missing, skip that attachment in that copy.
+When only memberships are given, state any assumption about which records exist.
+
+## Correct one record in both copies
+
+Use this only when the application explicitly authorizes a direct correction
+and coordinates it with publication. Keep the editor lock and other edits intact.
+Run both writes in one transaction on the model's connection. Load or create
+the record separately inside each callback using the same trusted key.
+Set creation-only fields on new records. Never publish the entire draft to
+propagate a single correction.
+
+```php
+(new Category)->getConnection()->transaction(function () use ($id, $name): void {
+    $write = function () use ($id, $name): void {
+        $category = Category::query()->find($id) ?? new Category;
+        $category->setAttribute($category->getKeyName(), $id);
+        $category->name = $name;
+        throw_unless($category->save(), \RuntimeException::class, 'Category save rejected.');
+    };
+
+    Category::withoutSandbox($write);
+    Category::withSandbox($write);
+});
+```
+
+A model listener can cancel a save by returning `false`. Throw inside the
+transaction so the first write rolls back if the second save is cancelled.
+
+## Verify the workflow
+
+- Open a fresh draft with all registered models. Check both ends of every pivot.
+- For a direct correction, test a missing row in either copy. Cancel the second
+  save from a model listener and check that the first write rolls back.
+- Edit as the owner. Check that only `categories_sb` changed.
+- Read as another user while locked. Expect active data. Expect HTTP 403 on edit.
+- Pause and resume. Check that the edit survives.
+- Publish and check the active row. In a separate test, discard and check that
+  the active row retains its original value.

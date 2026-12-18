@@ -1,0 +1,25 @@
+# Cosmira Sandbox
+
+Load the `cosmira-sandbox` skill for configuration editing, publication and
+changes to both copies. For ordinary Laravel tasks, check model traits, pivot
+registrations and middleware aliases. Load the same skill if you find
+`HasSandbox`, a registered pivot or a wrapper around `SandboxMiddleware`.
+
+- The package orders `sandbox` before route model binding. Keep any application
+  wrapper after authentication and before `SubstituteBindings`. Preserve
+  authorization checks and leave unrelated models alone.
+- Use Laravel APIs throughout. Do not write SQL fragments or call raw methods,
+  including in aggregates, subqueries and validation. Reuse application rules.
+- In an existing editor, let middleware select the copy. Never open or publish
+  a draft during an ordinary update. For a job, load and change the record
+  inside `Sandbox::edit($userId, $callback)`.
+- For an authorized change to both copies, distinguish a relationship
+  (`syncAcrossCopies`) from a record (two scoped saves in one transaction).
+  Throw if either save returns false.
+- For new models, check the schema and timestamp tracking on **each** model.
+  Include both ends of a relationship and the pivot table in the setup.
+
+Verify unfamiliar package calls against the installed version. Before answering,
+check that each example defines its variables and captures closure inputs.
+For setup requests, show every requested model in full. Omit optional examples
+that do not serve the requested workflow.

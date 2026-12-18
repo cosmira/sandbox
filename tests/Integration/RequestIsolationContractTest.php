@@ -20,9 +20,11 @@ use Illuminate\Database\Schema\Blueprint;
 use Illuminate\Http\Request;
 use Illuminate\Support\Facades\DB;
 use Illuminate\Support\Facades\Event;
+use Illuminate\Support\Facades\Route;
 use Illuminate\Support\Facades\Schema;
 use PHPUnit\Framework\Attributes\DataProvider;
 use PHPUnit\Framework\Attributes\Test;
+use PHPUnit\Framework\Attributes\TestWith;
 use Symfony\Component\HttpFoundation\Response;
 
 final class RequestIsolationContractTest extends TestCase
@@ -49,6 +51,27 @@ final class RequestIsolationContractTest extends TestCase
         Schema::dropIfExists('request_items_sb');
         Schema::dropIfExists('request_items');
         parent::tearDown();
+    }
+
+    #[Test]
+    #[TestWith(['web'])]
+    #[TestWith(['api'])]
+    public function routeBoundModelUpdatesOnlyTheDraft(string $group): void
+    {
+        config(['app.key' => random_bytes(32)]);
+
+        Route::middleware([$group, 'auth', 'sandbox'])->patch('/items/{item}', function (RequestItem $item): Response {
+            $item->name = 'edited';
+            $item->save();
+
+            return response()->noContent();
+        });
+
+        $response = $this->actingAs($this->createUser())->patchJson('/items/1');
+
+        $response->assertNoContent();
+        $this->assertDatabaseHas('request_items', ['id' => 1, 'name' => 'active']);
+        $this->assertDatabaseHas('request_items_sb', ['id' => 1, 'name' => 'edited']);
     }
 
     public static function readCases(): array

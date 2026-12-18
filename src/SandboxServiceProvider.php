@@ -17,6 +17,9 @@ use Cosmira\Sandbox\Events\SandboxRolledBack;
 use Cosmira\Sandbox\Http\Middleware\SandboxMiddleware;
 use Cosmira\Sandbox\Support\SandboxModelRegistry;
 use DragonCode\Benchmark\Benchmark;
+use Illuminate\Contracts\Http\Kernel as HttpKernel;
+use Illuminate\Foundation\Http\Kernel;
+use Illuminate\Routing\Middleware\SubstituteBindings;
 use Illuminate\Support\Facades\Event;
 use Illuminate\Support\ServiceProvider;
 
@@ -50,6 +53,10 @@ class SandboxServiceProvider extends ServiceProvider
             'sandbox',
             SandboxMiddleware::class,
         );
+
+        $this->callAfterResolving(HttpKernel::class, static function (Kernel $kernel): void {
+            $kernel->addToMiddlewarePriorityBefore(SubstituteBindings::class, SandboxMiddleware::class);
+        });
 
         $registry = $this->app->make(SandboxModelRegistry::class);
         Event::listen(SandboxCommitted::class, fn () => $registry->restoreActiveTables());
