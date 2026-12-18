@@ -14,6 +14,9 @@ registrations and middleware aliases. Load the same skill if you find
   a different model with the same ID stays unchanged.
 - Apply `sandbox` only to authorized configuration editor routes. Never add it
   globally or to an existing admin, web or API group. Nest a new editor group.
+  Include editor reads, writes and all three POST actions (pause, publish,
+  discard) in that nested group. Middleware resumes a saved draft before
+  publication or discard. Test both actions immediately after pause.
   Leave the admin dashboard and all public routes outside it.
   Check the installed provider and any wrapper for priority after authentication
   and before `SubstituteBindings`. Reuse the application's access checks.

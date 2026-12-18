@@ -326,6 +326,7 @@ defines the `manage-configuration` gate. Reuse the host's actual permission.
 
 ```php
 use App\Http\Controllers\CategoryController;
+use App\Http\Controllers\DraftController;
 use Illuminate\Support\Facades\Route;
 
 Route::prefix('admin')->middleware(['auth', 'can:manage-configuration'])->group(function (): void {
@@ -333,9 +334,18 @@ Route::prefix('admin')->middleware(['auth', 'can:manage-configuration'])->group(
 
     Route::middleware('sandbox')->group(function (): void {
         Route::resource('categories', CategoryController::class);
+        Route::post('pause', [DraftController::class, 'pause']);
+        Route::post('publish', [DraftController::class, 'publish']);
+        Route::post('discard', [DraftController::class, 'discard']);
     });
 });
 ```
+
+Keep all three POST actions inside the editor middleware. It resumes a saved
+draft before the controller calls `Sandbox::me()->commit()` or `rollback()`.
+The controller only needs the corresponding facade call and a response.
+Test pause followed directly by publish, then repeat with discard. Use a
+second authorized editor. An intervening update would hide a missing resume.
 
 Check the installed provider. The alias alone does not set priority.
 In 4.2.0, configure the application to run `SandboxMiddleware` after authentication
@@ -350,6 +360,8 @@ unsafe request. Do not call `open()` or `commit()` on each update.
 With the default Eloquent backend, an exception or an HTTP response with status
 400 or higher rolls back the request's writes and lock changes. A previously
 locked draft keeps its owner and earlier edits. A free sandbox stays free.
+A write followed by a 422 in the same PATCH is one failed request. None of
+that request's writes survive.
 
 To compare active and draft data as the owner, use `Category::active()->get()`
 for the active rows. The next `Category::all()` still reads the draft.
