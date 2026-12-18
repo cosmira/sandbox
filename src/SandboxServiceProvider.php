@@ -55,7 +55,10 @@ class SandboxServiceProvider extends ServiceProvider
         );
 
         $this->callAfterResolving(HttpKernel::class, static function (Kernel $kernel): void {
-            $kernel->addToMiddlewarePriorityBefore(SubstituteBindings::class, SandboxMiddleware::class);
+            $kernel->addToMiddlewarePriorityBefore(
+                SubstituteBindings::class,
+                SandboxMiddleware::class,
+            );
         });
 
         $registry = $this->app->make(SandboxModelRegistry::class);

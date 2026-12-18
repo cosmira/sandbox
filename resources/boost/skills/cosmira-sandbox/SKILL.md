@@ -8,6 +8,12 @@ description: "Use for ordinary CRUD, filters, joins and relationships on HasSand
 ## Change an existing endpoint
 
 Trace the route through middleware aliases to the controller and model.
+Match the business noun in the request to the model and its migration.
+Verify the primary key and the field to change. Reuse that mapping in every
+read, edit, reset, test and explanation. A neighboring route can use a
+different model with the same numeric ID. If the mapping is ambiguous, ask
+before writing data.
+
 Check the model's traits, provider registrations and a nearby action.
 Keep application wrappers that coordinate authorization, transactions or listeners.
 
@@ -263,17 +269,23 @@ draft. It cannot publish a single record.
 Register listeners in a provider. The default backend emits these events
 in `Cosmira\Sandbox\Events`:
 
-| Action | Event | Timing |
+| Action | Inside the transaction, in order | After the outermost commit |
 | --- | --- | --- |
-| Prepare a fresh draft after copying | `SandboxInitialized` | Inside the opening transaction |
-| React to publication | `SandboxCommitted` | After the outermost commit |
-| React to discarding the entire draft | `SandboxRolledBack` | After the outermost commit |
+| Open a free draft | `SandboxResetting`, copy data, `SandboxInitialized` | `SandboxOpened` |
+| Resume a saved draft | No event | `SandboxOpened` |
+| Open again as the lock owner | No event | No event |
+| Take over another user's lock | `SandboxResetting` | `SandboxOpened` |
+| Pause editing | No event | `SandboxSaved` |
+| Reset one record | No event | No event |
+| Publish the draft | `SandboxCommitting` | `SandboxCommitted` |
+| Discard the draft | `SandboxRollingBack`, `SandboxResetting` | `SandboxRolledBack` |
 
-Use `$event->connection` for transactional preparation. Resuming a saved draft
-skips initialization. An outer rollback cancels both completion events.
-A listener failure after commit cannot undo the operation.
-`SandboxResetting` also fires during opening. Resetting one record triggers
-neither completion event.
+For work immediately after the initial copy, listen to `SandboxInitialized`
+and use `$event->connection`. An exception here rolls back the opening.
+A single-record `reset()` does not dispatch `SandboxResetting`.
+Use `SandboxCommitted` and `SandboxRolledBack` for external effects.
+An outer rollback cancels after-commit callbacks. A listener failure after
+commit cannot undo the operation.
 
 ## Edit from a job
 
@@ -313,6 +325,24 @@ If visibility determines the selected copy, load the parent inside
 `Sandbox::read($userId, $callback)`. Coordinate direct writes with publication.
 
 ## Update a many-to-many relation
+
+For a full replacement, distinguish a missing field from an empty list.
+Unless the contract requires a nonempty set, validate the list and each ID:
+
+```php
+use App\Models\Tag;
+use Illuminate\Validation\Rule;
+
+$data = $request->validate([
+    'tag_ids' => ['present', 'array'],
+    'tag_ids.*' => ['integer', 'distinct', Rule::exists(Tag::class, 'id')],
+]);
+$ids = $data['tag_ids'];
+```
+
+A missing list must fail validation. An explicit `[]` removes all selected
+memberships. Pass it to the sync method. Do not skip the call for an empty
+array or default a missing field to `[]`. Test both inputs.
 
 For ordinary draft edits, load the category inside the edit and call
 `$category->tags()->sync($ids)`. An unregistered pivot still targets active data.

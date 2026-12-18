@@ -5,6 +5,9 @@ changes to both copies. For ordinary Laravel tasks, check model traits, pivot
 registrations and middleware aliases. Load the same skill if you find
 `HasSandbox`, a registered pivot or a wrapper around `SandboxMiddleware`.
 
+- Match the requested entity to its route, model, key and column before coding.
+  Use that model for reads, writes and resets, including in jobs. Check that
+  a different model with the same ID stays unchanged.
 - Apply `sandbox` only to authorized configuration editor routes. Never add it
   globally or to the whole `web` or `api` group. Keep public routes on active data.
   Check the installed provider and any wrapper for priority after authentication
@@ -17,6 +20,11 @@ registrations and middleware aliases. Load the same skill if you find
 - For an authorized change to both copies, distinguish a relationship
   (`syncAcrossCopies`) from a record (two scoped saves in one transaction).
   Throw if either save returns false.
+- For a full replacement of memberships, validate the ID list with
+  `present|array` unless the contract requires at least one ID. Pass `[]`
+  through to clear the set. Reject a missing field.
+- Check the skill's event table before choosing or explaining a listener.
+  Resetting one record emits no sandbox lifecycle event.
 - For new models, check the schema and timestamp tracking on **each** model.
   Include both ends of a relationship and the pivot table in the setup.
 
