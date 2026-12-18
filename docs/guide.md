@@ -98,7 +98,9 @@ Sandbox::models(
 );
 ```
 
-Protect your configuration routes with the `sandbox` middleware.
+Apply `sandbox` only to configuration editor routes. Never add it globally or
+to the entire `web` or `api` group. Use your application's permission to control
+access to the editor. This example assumes a `manage-configuration` gate.
 
 ```php
 use App\Http\Controllers\DeleteCategoryController;
@@ -107,7 +109,7 @@ use App\Http\Controllers\StoreCategoryController;
 use App\Http\Controllers\UpdateCategoryController;
 use Illuminate\Support\Facades\Route;
 
-Route::middleware('sandbox')->group(function (): void {
+Route::middleware(['auth', 'can:manage-configuration', 'sandbox'])->group(function (): void {
     Route::get('/categories', ListCategoryController::class);
     Route::post('/categories', StoreCategoryController::class);
     Route::put('/categories/{category}', UpdateCategoryController::class);
