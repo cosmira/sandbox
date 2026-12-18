@@ -5,6 +5,10 @@ changes to both copies. For ordinary Laravel tasks, check model traits, pivot
 registrations and middleware aliases. Load the same skill if you find
 `HasSandbox`, a registered pivot or a wrapper around `SandboxMiddleware`.
 
+- For each list, identify every required filter before choosing the copy.
+  A condition on a related record must restrict the parent query with
+  `whereRelation()` or `whereHas()`. Include one matching and one nonmatching
+  record in the test. Verify the exact IDs without query parameters.
 - Match the requested entity to its route, model, key and column before coding.
   Use that model for reads, writes and resets, including in jobs. Check that
   a different model with the same ID stays unchanged.

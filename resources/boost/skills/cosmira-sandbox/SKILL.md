@@ -40,9 +40,23 @@ $category->name = $data['name'];
 $category->save();
 ```
 
-For a list, start with `Category::query()`. Use `whereHas()` for relation
-filters. For a required join, resolve table names from the models in the
-current context. Laravel does not rewrite literal table names in SQL.
+### Filter the parent collection
+
+For each list, map the requested conditions to columns and relationships.
+For example, "categories with an enabled product" always excludes categories
+that have only disabled products, even when the URL has no query string.
+
+```php
+return Category::query()
+    ->whereRelation('products', 'enabled', true)
+    ->get();
+```
+
+Use `whereHas()` for multiple conditions on the same related row. Eager loading
+alone leaves every parent in the result. Test with both a match and a near
+miss. Assert the exact parent IDs on both routes. Verify each condition in the
+original request before finishing.
+
 Check that a pivot is registered before changing its memberships.
 
 Keep lifecycle calls out of routine edits. Do not add a second middleware
