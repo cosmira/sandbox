@@ -94,7 +94,10 @@ reach the query even after the string rule fails.
 ## Add a category editor
 
 For a new installation, run the following commands. Skip the package migrations
-if the application already has a shared status schema.
+if the application already has a shared status schema. For a keyless status
+table on 4.2.0, set `sandbox.status_primary_key` to `null` and provision exactly
+one row during installation. Check the installed backend before applying this
+setting to other versions.
 
 ```bash
 php artisan vendor:publish --tag=sandbox-migrations
@@ -193,24 +196,31 @@ public function boot(): void
 }
 ```
 
-### Select the copy before route model binding
+### Restrict draft access to the configuration editor
 
-The package registers `sandbox` and runs it before `SubstituteBindings`.
-Use the alias directly without changing `bootstrap/app.php`.
-If an application middleware delegates to `SandboxMiddleware`, Laravel sorts
-the wrapper. Keep its priority after authentication and before `SubstituteBindings`.
+Apply `sandbox` only to the editor's routes. Never attach it globally or to the
+entire `web` or `api` group. A public endpoint must read active data even when
+the caller owns a draft. Using the same model does not grant draft access.
 
-Protect both reads and writes in the editor. Authorize each action with
-the application's policies or gates. The lock controls ownership only.
+Require the application's editor permission for both reads and writes.
+Authentication alone lets any signed-in user read a saved draft through
+`sandbox`. The lock controls ownership only. In this example the application
+defines the `manage-configuration` gate. Reuse the host's actual permission.
 
 ```php
 use App\Http\Controllers\CategoryController;
 use Illuminate\Support\Facades\Route;
 
-Route::middleware(['auth', 'sandbox'])->group(function (): void {
+Route::middleware(['auth', 'can:manage-configuration', 'sandbox'])->group(function (): void {
     Route::resource('categories', CategoryController::class);
 });
 ```
+
+Check the installed provider. The alias alone does not set priority.
+In 4.2.0, configure the application to run `SandboxMiddleware` after authentication
+and before `SubstituteBindings`. Skip this step if the installed provider already
+sets that priority. If the route uses a wrapper, order the wrapper instead.
+Verify that the same user sees the draft in the editor and active data outside it.
 
 Use ordinary Eloquent queries in the controller. A raw `DB::table('categories')`
 query always targets active data. The middleware opens the draft on the first
@@ -235,9 +245,9 @@ Import `Cosmira\Sandbox\Facades\Sandbox` in each file that uses the facade.
 | Discard | `Sandbox::me()->rollback()` | Restore draft from active and unlock |
 | Continue later | `Sandbox::me()->save()` | Keep the draft and unlock without publishing |
 
-While locked, only the owner reads the draft. Other users read active data.
+Within the editor, only the owner reads a locked draft. Other users read active data.
 The middleware returns HTTP 403 for another user's write even if a policy allows it.
-While saved, all authenticated readers see the draft. Only users with the
+While saved, all authenticated readers admitted to the editor see the draft. Only users with the
 application's edit permission may resume it. The next authorized edit
 resumes it without copying active data again. Everyone reads active data when
 the sandbox is free. Guests always read active data.

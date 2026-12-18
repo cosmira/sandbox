@@ -5,9 +5,10 @@ changes to both copies. For ordinary Laravel tasks, check model traits, pivot
 registrations and middleware aliases. Load the same skill if you find
 `HasSandbox`, a registered pivot or a wrapper around `SandboxMiddleware`.
 
-- The package orders `sandbox` before route model binding. Keep any application
-  wrapper after authentication and before `SubstituteBindings`. Preserve
-  authorization checks and leave unrelated models alone.
+- Apply `sandbox` only to authorized configuration editor routes. Never add it
+  globally or to the whole `web` or `api` group. Keep public routes on active data.
+  Check the installed provider and any wrapper for priority after authentication
+  and before `SubstituteBindings`. Reuse the application's access checks.
 - Use Laravel APIs throughout. Do not write SQL fragments or call raw methods,
   including in aggregates, subqueries and validation. Reuse application rules.
 - In an existing editor, let middleware select the copy. Never open or publish

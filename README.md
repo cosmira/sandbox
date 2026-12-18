@@ -66,13 +66,15 @@ use Cosmira\Sandbox\Facades\Sandbox;
 Sandbox::models(Category::class);
 ```
 
-Protect configuration routes with authentication and the `sandbox` middleware:
+Apply `sandbox` only to the configuration editor. Public routes stay on active
+data, even for the draft owner. The example assumes your application defines
+a `manage-configuration` gate for administrators.
 
 ```php
 use App\Http\Controllers\CategoryController;
 use Illuminate\Support\Facades\Route;
 
-Route::middleware(['auth', 'sandbox'])->group(function (): void {
+Route::middleware(['auth', 'can:manage-configuration', 'sandbox'])->group(function (): void {
     Route::resource('categories', CategoryController::class);
 });
 ```
@@ -103,7 +105,7 @@ Sandbox::me()->save(note: 'Continue tomorrow');
 | `rollback()` | Replace the draft with active data and release the lock |
 | `save()` | Keep the draft and pause editing |
 
-The owner reads and writes a locked draft. Other users read active data and
+In the editor, the owner reads and writes a locked draft. Other users read active data and
 cannot modify the locked configuration. Authenticated users can read a saved
 draft; guests always read active data. Host permissions apply to every operation.
 

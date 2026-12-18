@@ -20,6 +20,7 @@ use Illuminate\Database\Schema\Blueprint;
 use Illuminate\Http\Request;
 use Illuminate\Support\Facades\DB;
 use Illuminate\Support\Facades\Event;
+use Illuminate\Support\Facades\Gate;
 use Illuminate\Support\Facades\Route;
 use Illuminate\Support\Facades\Schema;
 use PHPUnit\Framework\Attributes\DataProvider;
@@ -72,6 +73,29 @@ final class RequestIsolationContractTest extends TestCase
         $response->assertNoContent();
         $this->assertDatabaseHas('request_items', ['id' => 1, 'name' => 'active']);
         $this->assertDatabaseHas('request_items_sb', ['id' => 1, 'name' => 'edited']);
+    }
+
+    #[Test]
+    #[TestWith(['web'])]
+    #[TestWith(['api'])]
+    public function authenticatedRoutesOutsideTheEditorKeepUsingActiveData(string $group): void
+    {
+        config(['app.key' => random_bytes(32)]);
+        $admin = $this->createUser();
+        $reader = $admin->replicate();
+        $reader->email = 'reader@example.com';
+        $reader->save();
+        Gate::define('manage-configuration', fn (TestUser $user) => $user->is($admin));
+        SandboxStatus::query()->update(['status' => State::Saved, 'user_id' => $admin->getKey()]);
+
+        $show = fn (RequestItem $item) => $item->name;
+        Route::middleware([$group, 'auth', 'can:manage-configuration', 'sandbox'])->get('/admin/items/{item}', $show);
+        Route::middleware([$group, 'auth'])->get('/items/{item}', $show);
+
+        $this->actingAs($admin)->getJson('/admin/items/1')->assertContent('draft');
+        $this->getJson('/items/1')->assertContent('active');
+        $this->actingAs($reader)->getJson('/admin/items/1')->assertForbidden();
+        $this->getJson('/items/1')->assertContent('active');
     }
 
     public static function readCases(): array
