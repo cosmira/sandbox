@@ -10,7 +10,9 @@ description: "Use for ordinary CRUD, filters, joins and relationships on HasSand
 Trace every route that calls the action or service. Resolve middleware aliases.
 A public route without editor middleware already reads published data, even
 for the draft owner. The editor route selects its own copy. Share one query
-between them. Do not branch on the URL or role, or force `active()` or
+between them. Never wrap a shared query in `Sandbox::read()`, `withoutSandbox()`
+or `withSandbox()`. Passing null to `read()` forces guest data on both routes.
+Do not branch on the URL or role, or force `active()` or
 `getActiveTable()` in that query. Reserve explicit active reads for requests
 that need published data **inside** the editor.
 
@@ -60,25 +62,106 @@ Use stable aliases. Leave ordinary tables in their own context.
   Count non-null child keys. A parent without children must have a count of zero.
 - For a grouped count without a suitable database builder method, stream the
   joined keys with `cursor()`. Accumulate counts by parent key in one pass.
-  This transfers every matching key. Prefer a database aggregate for large sets.
+  This transfers every matching key. Do not use `selectRaw()` for counts.
 - In `whereExists()`, select a real column and correlate every key with
   `whereColumn()`. No constant expression is needed.
 
-```php
-$rows = Category::query()
-    ->from((new Category)->getTable().' as c')
-    ->leftJoin((new Product)->getTable().' as p', 'p.category_id', '=', 'c.id')
-    ->select('c.id', 'p.id as product_id')
-    ->cursor();
+### Share a report between public and editor routes
 
-$counts = [];
-foreach ($rows as $row) {
-    $counts[$row->id] ??= 0;
-    if ($row->product_id !== null) {
-        $counts[$row->id]++;
+Both routes call the same method. Resolve every table in the current request.
+Here the report returns enabled product counts and the IDs of categories
+that have at least one enabled product. Use only the query you need.
+
+```php
+use App\Models\Category;
+use App\Models\Product;
+use Illuminate\Database\Query\Builder;
+use Illuminate\Database\Query\JoinClause;
+
+class CategoryReport
+{
+    public function counts(): array
+    {
+        $rows = Category::query()
+            ->from((new Category)->getTable().' as c')
+            ->leftJoin((new Product)->getTable().' as p', fn (JoinClause $join) => $join
+                ->on('p.category_id', '=', 'c.id')
+                ->where('p.enabled', true))
+            ->select('c.id', 'p.id as product_id')
+            ->cursor();
+
+        $counts = [];
+
+        foreach ($rows as $row) {
+            $counts[$row->id] ??= 0;
+
+            if ($row->product_id !== null) {
+                $counts[$row->id]++;
+            }
+        }
+
+        return $counts;
+    }
+
+    public function available(): array
+    {
+        return Category::query()
+            ->from((new Category)->getTable().' as c')
+            ->whereExists(fn (Builder $query) => $query
+                ->from((new Product)->getTable().' as p')
+                ->select('p.id')
+                ->whereColumn('p.category_id', 'c.id')
+                ->where('p.enabled', true))
+            ->orderBy('c.id')
+            ->pluck('c.id')
+            ->all();
     }
 }
 ```
+
+### Verify both routes with one editor
+
+In a feature test, use a fresh database and an authorized editor. Register both
+models for copying. Map each URL pair to the corresponding report method.
+Only the editor URLs have editor middleware. Adapt the factory state to the app.
+
+```php
+use App\Models\Category;
+use App\Models\Product;
+use App\Models\User;
+use Cosmira\Sandbox\Facades\Sandbox;
+
+use Illuminate\Foundation\Testing\RefreshDatabase;
+use Tests\TestCase;
+
+class CategoryReportTest extends TestCase
+{
+    use RefreshDatabase;
+
+    public function test_only_the_editor_sees_the_draft_report(): void
+    {
+        $editor = User::factory()->create(['is_admin' => true]);
+        $category = Category::factory()->create();
+        $product = Product::factory()->for($category)->create(['enabled' => true]);
+
+        Sandbox::edit($editor->getKey(), function () use ($product): void {
+            Product::query()->whereKey($product->getKey())->update(['enabled' => false]);
+        });
+
+        $this->actingAs($editor);
+
+        $this->getJson('/counts')->assertOk()->assertExactJson([$category->id => 1]);
+        $this->getJson('/admin/counts')->assertOk()->assertExactJson([$category->id => 0]);
+        $this->getJson('/available')->assertOk()->assertExactJson([$category->id]);
+        $this->getJson('/admin/available')->assertOk()->assertExactJson([]);
+    }
+}
+```
+
+If both URLs return the published result, inspect the middleware and remove
+any explicit copy selection from the shared query. Keep the two expectations.
+
+### Validate in the selected copy
 
 Build validation rules after middleware selects the copy. Pass model classes
 to Laravel so it resolves the table and connection. On update, ignore the bound
@@ -218,7 +301,8 @@ public function boot(): void
 ### Restrict draft access to the configuration editor
 
 Apply `sandbox` only to the editor's routes. Never attach it globally or to the
-entire `web` or `api` group. A public endpoint must read active data even when
+entire `web`, `api` or admin group. Preserve existing dashboard middleware.
+Nest a new group for editor endpoints only. A public endpoint must read active data even when
 the caller owns a draft. Using the same model does not grant draft access.
 
 Require the application's editor permission for both reads and writes.
@@ -230,8 +314,12 @@ defines the `manage-configuration` gate. Reuse the host's actual permission.
 use App\Http\Controllers\CategoryController;
 use Illuminate\Support\Facades\Route;
 
-Route::middleware(['auth', 'can:manage-configuration', 'sandbox'])->group(function (): void {
-    Route::resource('categories', CategoryController::class);
+Route::prefix('admin')->middleware(['auth', 'can:manage-configuration'])->group(function (): void {
+    Route::view('/', 'dashboard');
+
+    Route::middleware('sandbox')->group(function (): void {
+        Route::resource('categories', CategoryController::class);
+    });
 });
 ```
 
