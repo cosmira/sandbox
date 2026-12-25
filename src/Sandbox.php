@@ -28,10 +28,12 @@ class Sandbox
      */
     public function __construct(
         ?SandboxModelRegistry $models = null,
-        ?SandboxBackend $backend = null,
+        /**
+         * Optional backend supplied by the host application.
+         */
+        private ?SandboxBackend $backend = null,
     ) {
         $this->models = $models ?? app(SandboxModelRegistry::class);
-        $this->backend = $backend ?? app(SandboxBackend::class);
     }
 
     /**
@@ -81,16 +83,29 @@ class Sandbox
     }
 
     /**
-     * Backend that owns lifecycle locking, transactions and status persistence.
+     * Resolve the backend only when an operation needs the database.
      */
-    private readonly SandboxBackend $backend;
+    private function backend(): SandboxBackend
+    {
+        return $this->backend ??= app(SandboxBackend::class);
+    }
+
+    /**
+     * Determine whether the current operation already selects the middleware's models.
+     *
+     * @internal
+     */
+    public function usesRegistry(SandboxModelRegistry $models): bool
+    {
+        return $this->models === $models;
+    }
 
     /**
      * Return the connection used for lifecycle locks and data changes.
      */
     public function connection(): ConnectionInterface
     {
-        return $this->backend->connection();
+        return $this->backend()->connection();
     }
 
     /**
@@ -100,7 +115,7 @@ class Sandbox
         int|string|Model $user,
         ?string $note = null,
     ): void {
-        $this->backend->open($this->userId($user), $note);
+        $this->backend()->open($this->userId($user), $note);
     }
 
     /**
@@ -108,7 +123,7 @@ class Sandbox
      */
     public function takeOver(int|string|Model $user, ?string $note = null): void
     {
-        $this->backend->takeOver($this->userId($user), $note);
+        $this->backend()->takeOver($this->userId($user), $note);
     }
 
     /**
@@ -116,7 +131,7 @@ class Sandbox
      */
     public function commit(int|string|Model $user, ?string $note = null): void
     {
-        $this->backend->commit($this->userId($user), $note);
+        $this->backend()->commit($this->userId($user), $note);
     }
 
     /**
@@ -124,7 +139,7 @@ class Sandbox
      */
     public function rollback(int|string|Model $user, ?string $note = null): void
     {
-        $this->backend->rollback($this->userId($user), $note);
+        $this->backend()->rollback($this->userId($user), $note);
     }
 
     /**
@@ -132,7 +147,7 @@ class Sandbox
      */
     public function save(int|string|Model $user, ?string $note = null): void
     {
-        $this->backend->save($this->userId($user), $note);
+        $this->backend()->save($this->userId($user), $note);
     }
 
     /**
@@ -161,7 +176,7 @@ class Sandbox
      */
     public function status(): ?SandboxStatus
     {
-        return $this->backend->status();
+        return $this->backend()->status();
     }
 
     /**
@@ -169,7 +184,7 @@ class Sandbox
      */
     public function edit(int|string|Model $user, callable $callback): mixed
     {
-        return $this->backend->edit(
+        return $this->backend()->edit(
             $this->userId($user),
             fn (): mixed => $this->models->usingTables(true, $callback, $this->connection()),
         );
@@ -199,6 +214,6 @@ class Sandbox
      */
     public function reset(int|string|Model $user, string|Model $modelOrClass): void
     {
-        $this->backend->reset($this->userId($user), $modelOrClass);
+        $this->backend()->reset($this->userId($user), $modelOrClass);
     }
 }

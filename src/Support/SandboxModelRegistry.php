@@ -23,7 +23,12 @@ class SandboxModelRegistry
     private array $models = [];
 
     /**
-     * Registered table definitions indexed by their active table name.
+     * Whether new registrations still need to be checked for overlapping table names.
+     */
+    private bool $pendingTableChecks = false;
+
+    /**
+     * Registered table definitions indexed by both physical names.
      *
      * @var array<string, SandboxTable>
      */
@@ -56,16 +61,18 @@ class SandboxModelRegistry
     {
         $this->ensureTableConnection($connection);
         foreach ($tables as $table) {
-            foreach ($this->tables as $registered) {
-                if ($registered == $table) {
-                    continue 2;
-                }
+            $registered = $this->tables[$table->table]
+                ?? $this->tables[$table->sandboxTable]
+                ?? null;
+            if ($registered == $table) {
+                continue;
+            }
+            if ($registered !== null) {
                 $table->ensureSeparate($registered);
             }
-            foreach ($this->models as $model) {
-                $this->ensureSeparateTable($model, $table);
-            }
+            $this->pendingTableChecks = $this->models !== [];
             $this->tables[$table->table] = $table;
+            $this->tables[$table->sandboxTable] = $table;
             if ($table->supportsSync) {
                 $this->resources[] = $table;
             }
@@ -94,15 +101,15 @@ class SandboxModelRegistry
         ConnectionInterface $connection,
         bool $draft,
     ): ?string {
-        foreach ($this->tables as $table) {
-            if ($name === $table->table || $name === $table->sandboxTable) {
-                $this->ensureTableConnection($connection);
-
-                return $draft ? $table->sandboxTable : $table->table;
-            }
+        $table = $this->tables[$name] ?? null;
+        if ($table === null) {
+            return null;
         }
 
-        return null;
+        $this->ensureTableConnection($connection);
+        $this->ensureSeparateTables();
+
+        return $draft ? $table->sandboxTable : $table->table;
     }
 
     /**
@@ -110,15 +117,11 @@ class SandboxModelRegistry
      */
     public function ensureTableSupportsSync(string $name): void
     {
-        foreach ($this->tables as $table) {
-            if (in_array($name, [$table->table, $table->sandboxTable], true)) {
-                throw_unless(
-                    $table->supportsSync,
-                    SandboxException::class,
-                    'Sandbox views cannot be synchronized: '.$name,
-                );
-            }
-        }
+        throw_unless(
+            $this->tables[$name]->supportsSync ?? true,
+            SandboxException::class,
+            'Sandbox views cannot be synchronized: '.$name,
+        );
     }
 
     /**
@@ -198,16 +201,34 @@ class SandboxModelRegistry
     }
 
     /**
-     * Reject model tables that overlap a table-only registration.
+     * Check for overlaps on first use and after subsequent registrations.
      */
-    private function ensureSeparateTable(string $model, SandboxTable $table): void
+    public function ensureSeparateTables(): void
     {
-        $instance = new $model();
-        if (! method_exists($instance, 'getActiveTable')
-            || ! method_exists($instance, 'getSandboxTable')) {
+        if (! $this->pendingTableChecks) {
             return;
         }
-        $table->ensureSeparateModel($instance->getActiveTable(), $instance->getSandboxTable());
+
+        foreach ($this->models as $model) {
+            $this->checkModelTables(new $model());
+        }
+        $this->pendingTableChecks = false;
+    }
+
+    /**
+     * Reject standalone tables that overlap either physical table of the model.
+     */
+    private function checkModelTables(Model $model): void
+    {
+        if ($this->tables === [] || ! method_exists($model, 'getActiveTable')
+            || ! method_exists($model, 'getSandboxTable')) {
+            return;
+        }
+
+        $active = $model->getActiveTable();
+        $draft = $model->getSandboxTable();
+        $table = $this->tables[$active] ?? $this->tables[$draft] ?? null;
+        $table?->ensureSeparateModel($active, $draft);
     }
 
     /**
@@ -222,10 +243,19 @@ class SandboxModelRegistry
             if ($this->scope->connection !== null) {
                 $this->ensureTableConnection($this->scope->connection);
             }
-            foreach (array_unique([...$this->all(), ...$this->scope->switched]) as $model) {
+            $this->ensureSeparateTables();
+            $models = $this->all();
+            if ($this->scope->switched !== []) {
+                $models = array_values(array_unique([...$models, ...$this->scope->switched]));
+            }
+            foreach ($models as $model) {
                 $this->ensureConnection($model);
                 $this->scope->remember($model);
                 $draft ? $model::useSandbox() : $model::useActive();
+            }
+
+            if ($draft) {
+                $this->scope->switched = $models;
             }
 
             return $callback();
@@ -244,9 +274,7 @@ class SandboxModelRegistry
             $this->ensureCanUseSandboxTables($model);
             $this->ensureCanSync($model);
 
-            foreach ($this->tables as $table) {
-                $this->ensureSeparateTable($model, $table);
-            }
+            $this->pendingTableChecks = $this->tables !== [];
             if (! in_array($model, $this->models, true)
                 && (! method_exists($model, 'supportsSandboxSync')
                     || $model::supportsSandboxSync())) {
@@ -264,6 +292,8 @@ class SandboxModelRegistry
      */
     public function useSandbox(string ...$models): void
     {
+        $this->ensureSeparateTables();
+
         $selectedModels = $models === [] ? $this->all() : $models;
 
         foreach ($selectedModels as $model) {
@@ -295,6 +325,8 @@ class SandboxModelRegistry
      */
     public function resetSandbox(): void
     {
+        $this->ensureSeparateTables();
+
         foreach ($this->resources as $resource) {
             if ($resource instanceof SandboxTable) {
                 $resource->resetSandbox($this->tableConnection);
@@ -310,6 +342,8 @@ class SandboxModelRegistry
      */
     public function applySandbox(): void
     {
+        $this->ensureSeparateTables();
+
         foreach ($this->resources as $resource) {
             if ($resource instanceof SandboxTable) {
                 $resource->applySandbox($this->tableConnection);
@@ -355,8 +389,11 @@ class SandboxModelRegistry
     {
         $this->ensureTableConnection($connection);
         foreach ($this->all() as $modelClass) {
-            $this->ensureModelConnection(new $modelClass(), $connection);
+            $model = new $modelClass();
+            $this->ensureModelConnection($model, $connection);
+            $this->checkModelTables($model);
         }
+        $this->pendingTableChecks = false;
     }
 
     /**

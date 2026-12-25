@@ -13,6 +13,7 @@ use Cosmira\Sandbox\Sandbox;
 use Cosmira\Sandbox\Support\SandboxModelRegistry;
 use Cosmira\Sandbox\Tests\TestCase;
 use Illuminate\Contracts\Auth\Authenticatable;
+use Illuminate\Database\ConnectionInterface;
 use Illuminate\Database\Eloquent\Model;
 use Illuminate\Http\Request;
 use Illuminate\Support\Facades\Event;
@@ -86,6 +87,25 @@ final class SandboxMiddlewareTest extends TestCase
         $middleware->handle($request, fn (): string => 'response');
 
         Event::assertDispatched(SandboxResolvingModels::class);
+    }
+
+    #[Test]
+    public function aDraftRequestSelectsTheSharedRegistryOnce(): void
+    {
+        SandboxStatus::query()->update(['status' => SandboxStatusEnum::Saved]);
+        $registry = new TrackingSandboxMiddlewareRegistry();
+        $registry->register(MiddlewareSandboxModelStub::class);
+        $middleware = new SandboxMiddleware($registry, new Sandbox($registry));
+        $request = Request::create('/categories', 'GET');
+        $request->setUserResolver(fn () => new StringIdentifierUserStub('1'));
+
+        $middleware->handle($request, function (): void {
+            $this->assertTrue(MiddlewareSandboxModelStub::isUsingSandbox());
+        });
+
+        $this->assertSame(1, $registry->selections);
+        $this->assertSame([], $registry->resolvedModels);
+        $this->assertFalse(MiddlewareSandboxModelStub::isUsingSandbox());
     }
 
     #[Test]
@@ -501,6 +521,15 @@ class TrackingSandboxMiddlewareRegistry extends SandboxModelRegistry
      * @var array<int, array<int, class-string>>
      */
     public array $resolvedModels = [];
+
+    public int $selections = 0;
+
+    public function usingTables(bool $draft, callable $callback, ?ConnectionInterface $connection = null): mixed
+    {
+        $this->selections++;
+
+        return parent::usingTables($draft, $callback, $connection);
+    }
 
     public function useSandbox(string ...$models): void
     {

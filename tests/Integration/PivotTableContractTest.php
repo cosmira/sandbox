@@ -4,6 +4,7 @@ declare(strict_types=1);
 
 namespace Cosmira\Sandbox\Tests\Integration;
 
+use Cosmira\Sandbox\Contracts\SandboxBackend;
 use Cosmira\Sandbox\Exceptions\SandboxException;
 use Cosmira\Sandbox\HasSandbox;
 use Cosmira\Sandbox\Sandbox;
@@ -64,6 +65,45 @@ final class PivotTableContractTest extends TestCase
         $sandbox->tables(new SandboxTable('table_memberships', ['member_id', 'role_id']));
 
         return $sandbox;
+    }
+
+    #[Test]
+    public function resettingOneModelChecksTablesAddedAfterOpening(): void
+    {
+        $sandbox = $this->sandbox();
+        $owner = $this->createUser();
+        $sandbox->open($owner);
+        $sandbox->tables(new SandboxTable('table_members', ['id']));
+
+        $this->expectException(InvalidArgumentException::class);
+        $this->expectExceptionMessage('A sandbox table is already represented by a model: table_members');
+        $sandbox->reset($owner, TableMember::class);
+    }
+
+    #[Test]
+    public function registeringModelsLeavesTheBackendUnresolved(): void
+    {
+        app(Sandbox::class)->models(TableMember::class, TableRole::class);
+
+        $this->assertFalse($this->app->resolved(SandboxBackend::class));
+    }
+
+    #[Test]
+    public function anOrdinaryQueryLeavesRegistrationDeferredUntilAPivotIsUsed(): void
+    {
+        $this->app->afterResolving(SandboxModelRegistry::class, static function (SandboxModelRegistry $registry): void {
+            $registry->register(TableMember::class, TableRole::class);
+            $registry->registerTables(
+                DB::connection(),
+                new SandboxTable('table_memberships', ['member_id', 'role_id']),
+            );
+        });
+
+        $member = TableMember::sandbox()->findOrNew(1);
+        $this->assertFalse($this->app->resolved(SandboxModelRegistry::class));
+
+        $this->assertSame('table_memberships_sb', $member->roles()->getTable());
+        $this->assertSame([TableMember::class, TableRole::class], app(SandboxModelRegistry::class)->all());
     }
 
     #[Test]
@@ -267,20 +307,24 @@ final class PivotTableContractTest extends TestCase
     }
 
     #[Test]
-    public function aTableCannotAlsoBeRegisteredAsAModel(): void
+    public function openingRejectsATableAlsoRegisteredAsAModel(): void
     {
         $sandbox = $this->sandbox();
-        $this->expectException(InvalidArgumentException::class);
         $sandbox->tables(new SandboxTable('table_members', ['id']));
+
+        $this->expectException(InvalidArgumentException::class);
+        $sandbox->open(1);
     }
 
     #[Test]
-    public function tableRegistrationAlsoRejectsAConflictingLaterModel(): void
+    public function readingRejectsAConflictingLaterModelBeforeTheCallback(): void
     {
         $sandbox = app(Sandbox::class);
         $sandbox->tables(new SandboxTable('table_members', ['id']));
-        $this->expectException(InvalidArgumentException::class);
         $sandbox->models(TableMember::class);
+
+        $this->expectException(InvalidArgumentException::class);
+        $sandbox->read(null, fn () => $this->fail('Read ran with conflicting tables.'));
     }
 
     #[Test]

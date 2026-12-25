@@ -20,9 +20,17 @@ final class TableContext
     /**
      * Bind the registry used to resolve registered pivot tables.
      *
-     * @param SandboxModelRegistry $registry Application model and table registry.
+     * @param SandboxModelRegistry|null $registry Application model and table registry.
      */
-    public function __construct(private readonly SandboxModelRegistry $registry) {}
+    public function __construct(private ?SandboxModelRegistry $registry = null) {}
+
+    /**
+     * Defer registration until a relation needs a pivot table.
+     */
+    private function registry(): SandboxModelRegistry
+    {
+        return $this->registry ??= app(SandboxModelRegistry::class);
+    }
 
     /**
      * Resolve a registered active or draft table, returning null for unknown tables.
@@ -32,7 +40,7 @@ final class TableContext
         ConnectionInterface $connection,
         bool $draft,
     ): ?string {
-        return $this->registry->resolveTable($table, $connection, $draft);
+        return $this->registry()->resolveTable($table, $connection, $draft);
     }
 
     /**
@@ -40,7 +48,7 @@ final class TableContext
      */
     public function ensureTableSupportsSync(string $table): void
     {
-        $this->registry->ensureTableSupportsSync($table);
+        $this->registry()->ensureTableSupportsSync($table);
     }
 
     /**

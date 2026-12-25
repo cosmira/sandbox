@@ -203,6 +203,20 @@ final class RequestIsolationContractTest extends TestCase
     }
 
     #[Test]
+    public function theControllerCanRestoreActiveTablesBeforeTheRequestEnds(): void
+    {
+        SandboxStatus::query()->update(['status' => State::Saved, 'user_id' => 1]);
+
+        app(SandboxMiddleware::class)->handle($this->request('GET', 1), function (): void {
+            $this->assertSame('draft', RequestItem::query()->value('name'));
+
+            SandboxResolvingModels::restoreActiveTables();
+
+            $this->assertSame('active', RequestItem::query()->value('name'));
+        });
+    }
+
+    #[Test]
     public function sequentialUsersDoNotInheritEachOthersTableContext(): void
     {
         $middleware = new SandboxMiddleware(models: app(SandboxModelRegistry::class), sandbox: app(Sandbox::class));

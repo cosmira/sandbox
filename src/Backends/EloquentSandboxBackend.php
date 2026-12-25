@@ -201,6 +201,7 @@ class EloquentSandboxBackend implements SandboxBackend
 
             $instance = $modelOrClass instanceof Model ? $modelOrClass : new $modelClass();
             $this->models->ensureModelConnection($instance, $this->connection());
+            $this->models->ensureSeparateTables();
 
             if ($modelOrClass instanceof Model) {
                 $this->recordRestorer->restore($modelOrClass);

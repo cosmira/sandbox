@@ -243,13 +243,9 @@ class SandboxBelongsToMany extends BelongsToMany
         $query = $this->related->newQuery();
         $query->whereIn($column, array_map(strval(...), array_keys($records)))
             ->orderBy($column)->lockForUpdate();
-        $keys = $query->toBase()->select($column)->pluck($column)->map(strval(...))->all();
+        $keys = $query->toBase()->select($column)->pluck($column)->all();
 
-        return array_filter(
-            $records,
-            static fn (int|string $id): bool => in_array((string) $id, $keys, true),
-            ARRAY_FILTER_USE_KEY,
-        );
+        return array_intersect_key($records, array_fill_keys($keys, true));
     }
 
     /**
@@ -341,10 +337,11 @@ class SandboxBelongsToMany extends BelongsToMany
      */
     private function writeIndividualCopyRecords(array $records): void
     {
-        $current = $this->newPivotQuery()->pluck($this->relatedPivotKey)->map(strval(...))->all();
+        $keys = $this->newPivotQuery()->pluck($this->relatedPivotKey)->all();
+        $current = array_fill_keys($keys, true);
 
         foreach ($records as $id => $attributes) {
-            if (! in_array((string) $id, $current, true)) {
+            if (! isset($current[$id])) {
                 $this->attach($id, $attributes, false);
 
                 continue;
