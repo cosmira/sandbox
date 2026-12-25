@@ -114,8 +114,7 @@ trait HasSandbox
      */
     protected static function getSandboxTrackChangeColumn(): ?string
     {
-        $model = new static();
-        if (static::$sandboxTrackChangeColumn === 'change_date' && ! $model->timestamps) {
+        if (static::$sandboxTrackChangeColumn === 'change_date' && ! (new static())->timestamps) {
             return null;
         }
 
@@ -280,9 +279,9 @@ trait HasSandbox
      */
     protected function scopeSandbox(Builder $query): Builder
     {
-        $query->getModel()->setTable($this->getSandboxTable());
-
-        $query->from($this->getSandboxTable());
+        $table = $this->getSandboxTable();
+        $query->getModel()->setTable($table);
+        $query->from($table);
 
         return $query;
     }
@@ -292,9 +291,9 @@ trait HasSandbox
      */
     protected function scopeActive(Builder $query): Builder
     {
-        $query->getModel()->setTable($this->getActiveTable());
-
-        $query->from($this->getActiveTable());
+        $table = $this->getActiveTable();
+        $query->getModel()->setTable($table);
+        $query->from($table);
 
         return $query;
     }
@@ -306,7 +305,7 @@ trait HasSandbox
     {
         $instance = new static();
 
-        static::syncTables(
+        $instance->syncTables(
             sourceTable: $instance->getActiveTable(),
             targetTable: $instance->getSandboxTable(),
             sourceAlias: 't',
@@ -321,7 +320,7 @@ trait HasSandbox
     {
         $instance = new static();
 
-        static::syncTables(
+        $instance->syncTables(
             sourceTable: $instance->getSandboxTable(),
             targetTable: $instance->getActiveTable(),
             sourceAlias: 'sb',
@@ -332,32 +331,29 @@ trait HasSandbox
     /**
      * Synchronize rows from one configured model table to another.
      */
-    private static function syncTables(
+    private function syncTables(
         string $sourceTable,
         string $targetTable,
         string $sourceAlias,
         string $targetAlias,
     ): void {
-        $instance = new static();
-
         throw_unless(
             static::supportsSandboxSync(),
             SandboxException::class,
             'Sandbox views cannot be synchronized: '.static::class,
         );
 
-        $instance->getConnection()->transaction(function () use (
+        $this->getConnection()->transaction(function () use (
             $sourceTable,
             $targetTable,
             $sourceAlias,
             $targetAlias,
-            $instance,
         ): void {
-            (new SandboxTableSynchronizer($instance->getConnection()))->sync(
+            (new SandboxTableSynchronizer($this->getConnection()))->sync(
                 sourceTable: $sourceTable,
                 targetTable: $targetTable,
-                keyColumns: $instance->getSandboxPrimaryKeyColumns(),
-                columns: $instance->getSandboxSyncColumns(),
+                keyColumns: $this->getSandboxPrimaryKeyColumns(),
+                columns: $this->getSandboxSyncColumns(),
                 changeColumn: static::getSandboxTrackChangeColumn(),
                 sourceAlias: $sourceAlias,
                 targetAlias: $targetAlias,

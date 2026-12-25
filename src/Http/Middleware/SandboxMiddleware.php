@@ -84,13 +84,25 @@ class SandboxMiddleware
      */
     private function resolve(Request $request, Closure $next, bool $draft): mixed
     {
-        return $this->models->usingTables($draft, function () use ($request, $next, $draft): mixed {
+        $dispatch = function () use ($request, $next, $draft): mixed {
             if ($draft) {
-                $this->models->useSandbox();
                 Event::dispatch(new SandboxResolvingModels($request, $this->models));
             }
 
             return $next($request);
+        };
+
+        // read() and edit() already selected the sandbox's own registry.
+        if ($this->sandbox->usesRegistry($this->models)) {
+            return $dispatch();
+        }
+
+        return $this->models->usingTables($draft, function () use ($draft, $dispatch): mixed {
+            if ($draft) {
+                $this->models->useSandbox();
+            }
+
+            return $dispatch();
         });
     }
 

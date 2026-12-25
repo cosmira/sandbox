@@ -5,6 +5,7 @@ declare(strict_types=1);
 namespace Cosmira\Sandbox\Tests\Unit;
 
 use Cosmira\Sandbox\Backends\EloquentSandboxBackend;
+use Cosmira\Sandbox\Eloquent\TableContext;
 use Cosmira\Sandbox\Exceptions\SandboxException;
 use Cosmira\Sandbox\HasSandbox;
 use Cosmira\Sandbox\SandboxTable;
@@ -19,6 +20,53 @@ use PHPUnit\Framework\Attributes\Test;
 
 final class SandboxTableRegistryTest extends TestCase
 {
+    #[Test]
+    public function disjointPhysicalNamesPassBothOverlapChecks(): void
+    {
+        $table = new SandboxTable('memberships', ['id']);
+
+        $this->expectNotToPerformAssertions();
+        $table->ensureSeparate(new SandboxTable('roles', ['id']));
+        $table->ensureSeparateModel('members', 'members_sb');
+    }
+
+    #[Test]
+    public function aDuplicateInTheMiddleOfABatchDoesNotHideLaterTables(): void
+    {
+        $registry = new SandboxModelRegistry();
+        $context = new TableContext($registry);
+        $connection = DB::connection();
+        $first = new SandboxTable('first', ['id']);
+
+        $registry->registerTables($connection, $first, $first, new SandboxTable('last', ['id']));
+
+        $this->assertSame('last_sb', $context->resolveTable('last', $connection, true));
+    }
+
+    #[Test]
+    public function anUnknownTableIsNotTreatedAsAReadOnlyView(): void
+    {
+        $registry = new SandboxModelRegistry();
+        $registry->registerTables(DB::connection(), SandboxTable::view('paths'));
+
+        $this->expectNotToPerformAssertions();
+        $registry->ensureTableSupportsSync('other');
+    }
+
+    #[Test]
+    public function repeatedPivotLookupsDoNotReconstructTheRegisteredModels(): void
+    {
+        $registry = new SandboxModelRegistry();
+        $connection = DB::connection();
+        $registry->register(RegistryTableModel::class);
+        $registry->registerTables($connection, new SandboxTable('links', ['id']));
+        $registry->resolveTable('links', $connection, false);
+        RegistryTableModel::$instances = 0;
+
+        $this->assertSame('links_sb', $registry->resolveTable('links', $connection, true));
+        $this->assertSame(0, RegistryTableModel::$instances);
+    }
+
     #[Test]
     public function resolvesEachRegisteredTableAndLeavesUnknownTablesAlone(): void
     {
@@ -119,22 +167,91 @@ final class SandboxTableRegistryTest extends TestCase
 
     #[Test]
     #[DataProvider('registrationOrders')]
-    public function modelsAndTablesCannotShareOnlyTheirActiveName(bool $modelFirst): void
+    public function registrationDoesNotConstructModelsInEitherOrder(bool $modelFirst): void
     {
         $registry = new SandboxModelRegistry();
-        $table = new SandboxTable('registry_items', ['id'], sandboxTable: 'different_draft' ?? 'registry_items'.'_sb');
+        $connection = DB::connection();
+        RegistryTableModel::$instances = 0;
+
         if ($modelFirst) {
             $registry->register(RegistryTableModel::class);
+        }
+        $registry->registerTables(
+            $connection,
+            new SandboxTable('first', ['id']),
+            new SandboxTable('second', ['id']),
+        );
+        if (! $modelFirst) {
+            $registry->register(RegistryTableModel::class);
+        }
+        $registry->registerTables($connection, new SandboxTable('third', ['id']));
+
+        $this->assertSame(0, RegistryTableModel::$instances);
+
+        // Exclude Eloquent's own model boot from the connection check.
+        new RegistryTableModel();
+        RegistryTableModel::$instances = 0;
+        $registry->ensureAllConnections($connection);
+        $registry->resolveTable('first', $connection, true);
+        $this->assertSame(1, RegistryTableModel::$instances);
+    }
+
+    #[Test]
+    public function aLaterTableIsCheckedBeforeResolvingAPivot(): void
+    {
+        $registry = new SandboxModelRegistry();
+        $connection = DB::connection();
+        $registry->register(RegistryTableModel::class);
+        $registry->registerTables($connection, new SandboxTable('first', ['id']));
+        $registry->resolveTable('first', $connection, true);
+
+        $registry->registerTables(
+            $connection,
+            new SandboxTable('second', ['id'], sandboxTable: 'registry_items_sb'),
+        );
+
+        $this->expectException(InvalidArgumentException::class);
+        $this->expectExceptionMessage('A sandbox table is already represented by a model: second');
+        $registry->resolveTable('second', $connection, true);
+    }
+
+    #[Test]
+    public function aLaterModelIsCheckedBeforeSwitchingTables(): void
+    {
+        $registry = new SandboxModelRegistry();
+        $registry->registerTables(DB::connection(), new SandboxTable('registry_items_sb', ['id']));
+        $registry->usingTables(false, fn () => null);
+
+        $registry->register(RegistryTableModel::class);
+
+        $this->expectException(InvalidArgumentException::class);
+        $registry->useSandbox();
+    }
+
+    #[Test]
+    #[DataProvider('registrationOrders')]
+    public function aSharedActiveNameBlocksSynchronizationBeforeAnyCopy(bool $modelFirst): void
+    {
+        $registry = new SandboxModelRegistry();
+        $table = new SandboxTable('registry_items', ['id'], sandboxTable: 'different_draft');
+        if ($modelFirst) {
+            $registry->register(RegistryTableModel::class);
+            $registry->registerTables(DB::connection(), $table);
         } else {
             $registry->registerTables(DB::connection(), $table);
+            $registry->register(RegistryTableModel::class);
         }
+
+        try {
+            $registry->resetSandbox();
+            $this->fail('Reset accepted conflicting tables.');
+        } catch (InvalidArgumentException $exception) {
+            $this->assertSame('A sandbox table is already represented by a model: registry_items', $exception->getMessage());
+        }
+
         $this->expectException(InvalidArgumentException::class);
         $this->expectExceptionMessage('A sandbox table is already represented by a model: registry_items');
-        if ($modelFirst) {
-            $registry->registerTables(DB::connection(), $table);
-        } else {
-            $registry->register(RegistryTableModel::class);
-        }
+        $registry->applySandbox();
     }
 
     #[Test]
@@ -166,5 +283,14 @@ class RegistryTableModel extends Model
 {
     use HasSandbox;
 
+    public static int $instances = 0;
+
     protected $table = 'registry_items';
+
+    public function __construct(array $attributes = [])
+    {
+        self::$instances++;
+
+        parent::__construct($attributes);
+    }
 }

@@ -101,6 +101,31 @@ final class AcrossCopiesRelationTest extends TestCase
     }
 
     #[Test]
+    public function anIdOnlyBatchAttachesAllMissingAssignmentsToBothCopies(): void
+    {
+        $member = CopyMember::findOrFail('member');
+
+        $member->roles()->syncAcrossCopies(['new', '1']);
+
+        foreach (['', '_sb'] as $suffix) {
+            $this->assertSame(['1', 'new'], DB::table('copy_memberships'.$suffix)
+                ->where('member_key', 'member')->orderBy('role_key')->pluck('role_key')->all());
+        }
+    }
+
+    #[Test]
+    public function aRelatedModelWithOnlyAnActiveTableCannotSyncAcrossCopies(): void
+    {
+        $relation = CopyMember::findOrFail('member')->belongsToMany(
+            ActiveOnlyRole::class, 'copy_memberships', 'member_key', 'role_key', relation: 'roles',
+        );
+
+        $this->expectException(InvalidArgumentException::class);
+        $this->expectExceptionMessage('syncAcrossCopies requires HasSandbox on both models.');
+        $relation->syncAcrossCopies(['new']);
+    }
+
+    #[Test]
     public function activeDeltaPreservesUnrelatedDraftAssignmentsAndOtherParents(): void
     {
         DB::table('copy_roles_sb')->insert(['id' => 'draft', 'code' => 'draft-code']);
@@ -786,5 +811,15 @@ class ScopedCopyRole extends CopyRole
             $query->select($query->getModel()->qualifyColumn('code'));
             $query->where($query->getModel()->qualifyColumn('id'), '!=', 'new');
         });
+    }
+}
+
+class ActiveOnlyRole extends Model
+{
+    protected $table = 'copy_roles';
+
+    public function getActiveTable(): string
+    {
+        return $this->getTable();
     }
 }

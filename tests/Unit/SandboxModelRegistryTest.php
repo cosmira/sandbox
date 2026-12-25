@@ -6,9 +6,11 @@ namespace Cosmira\Sandbox\Tests\Unit;
 
 use Cosmira\Sandbox\Exceptions\SandboxException;
 use Cosmira\Sandbox\HasSandbox;
+use Cosmira\Sandbox\SandboxTable;
 use Cosmira\Sandbox\Support\SandboxModelRegistry;
 use Cosmira\Sandbox\Tests\TestCase;
 use Illuminate\Database\Eloquent\Model;
+use Illuminate\Support\Facades\DB;
 use PHPUnit\Framework\Attributes\Test;
 
 final class SandboxModelRegistryTest extends TestCase
@@ -19,6 +21,38 @@ final class SandboxModelRegistryTest extends TestCase
 
         RegistrySandboxModelStub::resetState();
         OtherRegistrySandboxModelStub::resetState();
+    }
+
+    #[Test]
+    public function legacyModelsWithoutAnActiveTableGetterStillAllowStandaloneTables(): void
+    {
+        $registry = new SandboxModelRegistry();
+        $registry->register(LegacyRegistryModel::class);
+        $connection = DB::connection();
+        $registry->registerTables($connection, new SandboxTable('links', ['id']));
+
+        $this->assertSame('links_sb', $registry->resolveTable('links', $connection, true));
+    }
+
+    #[Test]
+    public function nestedReadsSwitchRegisteredAndDynamicallySelectedModelsOnce(): void
+    {
+        $registry = new SandboxModelRegistry();
+        $registry->register(RegistrySandboxModelStub::class, OtherRegistrySandboxModelStub::class);
+        $registry->useSandbox(RegistrySandboxModelStub::class, DynamicRegistryModel::class);
+        OtherRegistrySandboxModelStub::useSandbox();
+        RegistrySandboxModelStub::$activeSelections = 0;
+
+        $registry->usingTables(false, function (): void {
+            $this->assertFalse(RegistrySandboxModelStub::isUsingSandbox());
+            $this->assertFalse(OtherRegistrySandboxModelStub::isUsingSandbox());
+            $this->assertFalse(DynamicRegistryModel::isUsingSandbox());
+            $this->assertSame(1, RegistrySandboxModelStub::$activeSelections);
+        });
+
+        $this->assertTrue(DynamicRegistryModel::isUsingSandbox());
+        $registry->restoreActiveTables();
+        OtherRegistrySandboxModelStub::useActive();
     }
 
     #[Test]
@@ -147,6 +181,8 @@ class RegistrySandboxModelStub extends Model
 
     public static bool $usingSandboxTable = false;
 
+    public static int $activeSelections = 0;
+
     public static int $resetSandboxCalls = 0;
 
     public static int $applySandboxCalls = 0;
@@ -170,6 +206,7 @@ class RegistrySandboxModelStub extends Model
 
     public static function useActive(): void
     {
+        static::$activeSelections++;
         static::$usingSandboxTable = false;
     }
 
@@ -187,6 +224,8 @@ class RegistrySandboxModelStub extends Model
 class OtherRegistrySandboxModelStub extends RegistrySandboxModelStub
 {
     public static bool $usingSandboxTable = false;
+
+    public static int $activeSelections = 0;
 
     public static int $resetSandboxCalls = 0;
 
@@ -240,4 +279,19 @@ class RegistryNonModelSandboxApiStub
     public static function resetSandbox(): void {}
 
     public static function applySandbox(): void {}
+}
+
+class LegacyRegistryModel extends RegistryModelWithoutActiveSyncApiStub
+{
+    public static function applySandbox(): void {}
+
+    public function getSandboxTable(): string
+    {
+        return 'legacy_sb';
+    }
+}
+
+class DynamicRegistryModel extends Model
+{
+    use HasSandbox;
 }

@@ -452,6 +452,37 @@ Event::listen(SandboxResolvingModels::class, function (SandboxResolvingModels $e
 Do not register the same static model list in events. Use `Sandbox::models()`
 for that.
 
+### Defer Registration on Public Routes
+
+If only a few routes use the editor, you can defer the whole registration
+block in your service provider. Laravel runs it when the application first
+resolves the registry, including when a relation needs a pivot table.
+
+```php
+use App\Models\Group;
+use App\Models\Person;
+use Cosmira\Sandbox\SandboxTable;
+use Cosmira\Sandbox\Support\SandboxModelRegistry;
+use Illuminate\Support\Facades\DB;
+
+public function boot(): void
+{
+    $this->callAfterResolving(SandboxModelRegistry::class, static function (SandboxModelRegistry $registry) {
+        $registry->register(Person::class, Group::class);
+        $registry->registerTables(
+            DB::connection('mysql'),
+            new SandboxTable('person_group', ['person_id', 'group_id']),
+        );
+    });
+}
+```
+
+Use the same named connection as the sandbox backend. Omit
+`registerTables()` if you only register models. This replaces the eager
+registration block. An ordinary model query can now run without loading
+the other registered classes. Registration errors surface when the
+registry is resolved.
+
 ### Pivot Tables Without Model Classes
 
 Use `Sandbox::tables()` for a configuration table that has no model behavior
@@ -473,8 +504,14 @@ The draft table defaults to the active name plus `_sb`. Pass `sandboxTable:`
 for a custom draft name. Both tables must already exist. The
 package copies all columns through its existing table synchronizer; no
 `change_date` column is required. Registrations use the sandbox backend's
-connection. A conflicting definition or a table also registered through a
-model is rejected; repeating an identical definition is harmless.
+connection. Conflicting standalone definitions fail at registration.
+Repeating an identical definition is harmless.
+
+Registering models and tables during application boot creates no instances
+of the registered models. Sandbox checks for overlapping model and table
+names on first use, before running a read callback, resolving a registered
+pivot or synchronizing data. Adding models or tables schedules another
+check. Models added inside an edit still need an immediate connection check.
 
 Keep standard Eloquent relationship definitions on models using `HasSandbox`:
 

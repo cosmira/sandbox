@@ -35,13 +35,16 @@ class SandboxServiceProvider extends ServiceProvider
     {
         $this->mergeConfigFrom(__DIR__.'/../config/sandbox.php', 'sandbox');
 
-        $this->app->scoped(Eloquent\TableContext::class);
+        $this->app->scoped(
+            Eloquent\TableContext::class,
+            static fn () => new Eloquent\TableContext(),
+        );
         $this->app->singleton(SandboxModelRegistry::class);
         $this->app->singleton(
             Contracts\SandboxBackend::class,
             Backends\EloquentSandboxBackend::class,
         );
-        $this->app->singleton(Sandbox::class);
+        $this->app->singleton(Sandbox::class, static fn () => new Sandbox());
     }
 
     /**
@@ -61,9 +64,10 @@ class SandboxServiceProvider extends ServiceProvider
             );
         });
 
-        $registry = $this->app->make(SandboxModelRegistry::class);
-        Event::listen(SandboxCommitted::class, fn () => $registry->restoreActiveTables());
-        Event::listen(SandboxRolledBack::class, fn () => $registry->restoreActiveTables());
+        Event::listen(
+            [SandboxCommitted::class, SandboxRolledBack::class],
+            static fn () => app(SandboxModelRegistry::class)->restoreActiveTables(),
+        );
 
         if ($this->app->runningInConsole()) {
             $commands = [
